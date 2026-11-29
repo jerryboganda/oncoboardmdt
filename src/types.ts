@@ -29,10 +29,14 @@ export interface Clinician {
   isChair: boolean;
   accessApproved: boolean;
   isAccessAdmin: boolean;
+  mustChangePassword?: boolean;
   boards: OrganBoard[];
   disabledAt?: string | null;
   createdAt: string;
 }
+
+export type ClinicianManagement = 'full' | 'membership' | 'none';
+export type ManagedClinician = Clinician & { management: ClinicianManagement };
 
 export interface TreatmentEvent {
   date: string;

@@ -14,7 +14,8 @@ export const isActingChair = (actor: Clinician, meeting: MdtMeeting) =>
   isSpecialist(actor) && actor.isChair && meeting.participatingBoards.every((board) => actor.boards.includes(board)) && (meeting.actingChairId || meeting.chairId) === actor.id;
 export const leadsCase = (actor: Clinician, patientCase: PatientCase) => isSpecialist(actor) && patientCase.leadClinicianId === actor.id;
 
-export const canAudit = (actor: Clinician) => actor.isAccessAdmin || isCoordinator(actor) || (isSpecialist(actor) && actor.isChair);
+export const canManageClinicians = (actor: Clinician) => !actor.mustChangePassword && (actor.isAccessAdmin || (isCoordinator(actor) && actor.boards.length > 0));
+export const canAudit = (actor: Clinician) => !actor.mustChangePassword && (canManageClinicians(actor) || (isSpecialist(actor) && actor.isChair));
 export const FORM_CONTROL = 'w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink placeholder:text-slate-400 transition-colors';
 export const FORM_LABEL = 'block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1';
 export const PRIMARY_BUTTON = 'inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50';

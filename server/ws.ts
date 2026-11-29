@@ -53,7 +53,7 @@ class RealtimeBoardHub {
       }
 
       if (socket.destroyed) return;
-      if (!session || !await canReadRoom(session.clinician, roomId).catch(() => false)) {
+      if (!session || session.clinician.mustChangePassword || !await canReadRoom(session.clinician, roomId).catch(() => false)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
@@ -131,7 +131,7 @@ class RealtimeBoardHub {
 
   private async authorized(client: ClientMeta): Promise<Clinician | null> {
     const session = await getSession(client.token);
-    if (session && await canReadRoom(session.clinician, client.roomId)) return session.clinician;
+    if (session && !session.clinician.mustChangePassword && await canReadRoom(session.clinician, client.roomId)) return session.clinician;
     client.ws.close(session ? 4403 : 4401);
     return null;
   }

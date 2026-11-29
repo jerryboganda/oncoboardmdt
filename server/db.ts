@@ -284,6 +284,8 @@ class UnifiedDatabase {
       )`,
       'CREATE INDEX idx_dicom_case ON dicom_files (case_id)',
       'ALTER TABLE clinicians ADD COLUMN access_json TEXT NULL',
+      'ALTER TABLE clinicians ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE audit_logs ADD COLUMN clinician_boards_json TEXT NULL',
       'ALTER TABLE patient_cases ADD COLUMN referrals_json TEXT NULL',
       `ALTER TABLE patient_cases ADD COLUMN signoff_json ${this.engine === 'mysql' ? 'LONGTEXT' : 'TEXT'} NULL`,
       `ALTER TABLE patient_cases ADD COLUMN contributions_json ${this.engine === 'mysql' ? 'LONGTEXT' : 'TEXT'} NULL`,
@@ -1336,6 +1338,7 @@ export function mapClinicianRow(row: Record<string, unknown>): Clinician {
   return {
     id: String(row.id),
     accessApproved: access.approved ?? localDemo,
+    mustChangePassword: Boolean(row.must_change_password),
     isAccessAdmin: row.id === (process.env.ACCESS_ADMIN_ID?.trim() || (localDemo ? 'clin-med-01' : undefined))
       || (access.owner === true && row.email === process.env.ACCESS_OWNER_EMAIL?.trim().toLowerCase()),
     boards: access.boards ?? (localDemo ? ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'] : []),

@@ -250,7 +250,7 @@ export function MeetingsView({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {((m.roomStatus === 'Scheduled' && Boolean(m.chairId) && managesMeeting(clinician, m)) || (m.roomStatus === 'Live' && isActingChair(clinician, m))) && <motion.button
+                      {((m.roomStatus === 'Scheduled' && Boolean(m.chairId) && managesMeeting(clinician, m)) || (m.roomStatus === 'Live' && (managesMeeting(clinician, m) || isActingChair(clinician, m)))) && <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
                         onClick={() => handleToggleLive(m)}

@@ -1,4 +1,4 @@
-import { canAudit } from '../lib/access';
+import { canAudit, canManageClinicians } from '../lib/access';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -15,7 +15,7 @@ import { getOrganBoardTheme } from '../lib/organPalette';
 import type { Clinician, OrganBoard, PatientCase } from '../types';
 import { CLINICAL_SPRING, SlidingHighlight } from './MotionPrimitives';
 
-export type ActiveNavSection = 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit';
+export type ActiveNavSection = 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians';
 
 interface SidebarProps {
   activeSection: ActiveNavSection;
@@ -61,9 +61,15 @@ export function Sidebar({
       icon: Radio,
       meta: hasLiveMeeting ? 'Live' : undefined,
     },
+    { id: 'clinicians', label: 'Clinicians', icon: UserRoundCheck },
     { id: 'audit', label: 'Audit & Database', icon: Database },
   ];
-  const allowedNav = navItems.filter((item) => item.id === 'audit' ? clinician && canAudit(clinician) : clinician?.accessApproved);
+  const allowedNav = navItems.filter((item) => {
+    if (!clinician || clinician.mustChangePassword) return false;
+    if (item.id === 'audit') return canAudit(clinician);
+    if (item.id === 'clinicians') return canManageClinicians(clinician);
+    return clinician.accessApproved;
+  });
 
   const renderSidebarContent = (layoutPrefix: string) => (
     <div className="flex h-full flex-col bg-panel border-r border-hairline">

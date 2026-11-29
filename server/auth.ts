@@ -127,6 +127,11 @@ export async function requireAuth(
       res.status(401).json({ error: 'Clinician authentication required. Please sign in.' });
       return;
     }
+    const route = req.originalUrl.split('?')[0].replace(/\/$/, '');
+    if (session.clinician.mustChangePassword && !['/api/auth/me', '/api/auth/password', '/api/auth/logout'].includes(route)) {
+      res.status(403).json({ error: 'Change your temporary password before continuing.' });
+      return;
+    }
     req.clinician = session.clinician;
     req.sessionToken = session.token;
     next();

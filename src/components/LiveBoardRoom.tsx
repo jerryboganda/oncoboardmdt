@@ -11,7 +11,7 @@ import {
   Users,
   Vote,
 } from 'lucide-react';
-import { isActingChair, isRadiologist, isSpecialist, leadsCase, SECONDARY_BUTTON } from '../lib/access';
+import { canReadCase, FORM_CONTROL, FORM_LABEL, isActingChair, isRadiologist, isSpecialist, leadsCase, managesMeeting, SECONDARY_BUTTON } from '../lib/access';
 import { useBoardSocket } from '../hooks/useBoardSocket';
 import {
   calculateConsensusQuorum,
@@ -34,6 +34,7 @@ import { useToast } from './ToastProvider';
 
 interface LiveBoardRoomProps {
   meeting: MdtMeeting;
+  clinicians: Clinician[];
   cases: PatientCase[];
   clinician: Clinician | null;
   tokenVersion: string | null;
@@ -73,6 +74,7 @@ const DEFAULT_PATHWAY_OPTIONS: Record<string, string[]> = {
 
 export function LiveBoardRoom({
   meeting,
+  clinicians,
   cases,
   clinician,
   tokenVersion,
@@ -189,6 +191,12 @@ export function LiveBoardRoom({
   // Mirrors the server rule; the server still enforces it.
   const actingChair = Boolean(clinician && isActingChair(clinician, meeting));
   const inReview = Boolean(activeCase && meeting.roomStatus === 'Live' && meeting.activeCaseId === activeCase.id && !activeCase.consensus);
+  const coordinator = Boolean(clinician && managesMeeting(clinician, meeting));
+  const controlsSession = coordinator || actingChair;
+  const activePresenter = meeting.agenda.find((item) => item.caseId === meeting.activeCaseId)?.presenterId;
+  const [newPresenter, setNewPresenter] = useState('');
+  const [sessionSaving, setSessionSaving] = useState(false);
+  useEffect(() => { setNewPresenter(''); }, [meeting.activeCaseId, activePresenter]);
   const canSignOff = actingChair && inReview;
   const canDraft = Boolean(activeCase && !activeCase.consensus && clinician && (canSignOff || leadsCase(clinician, activeCase)));
   const canVote = Boolean(inReview && clinician && isSpecialist(clinician));
@@ -196,7 +204,7 @@ export function LiveBoardRoom({
     && meeting.activeCaseId === activeCase.id && meeting.agenda.some((item) => item.caseId === activeCase.id && item.presenterId === clinician.id));
 
   const handleSelectAgendaCase = async (caseId: string) => {
-    if (!actingChair || meeting.roomStatus !== 'Live') { setActiveCaseId(caseId); return; }
+    if (!controlsSession || meeting.roomStatus !== 'Live') { setActiveCaseId(caseId); return; }
     setFeedbackError(null);
     try {
       const { meeting: updated } = await api.updateMeeting(meeting.id, { activeCaseId: caseId, revision: meeting.revision });
@@ -352,13 +360,28 @@ export function LiveBoardRoom({
     });
   };
 
+  const saveSession = async (change: { roomStatus: 'Live' | 'Completed' } | { presenterId: string }) => {
+    setSessionSaving(true);
+    setFeedbackError(null);
+    try {
+      const { meeting: updated } = await api.updateMeeting(meeting.id, { ...change, revision: meeting.revision });
+      onMeetingUpdated(updated);
+      setNewPresenter('');
+      pushToast({ title: 'presenterId' in change ? 'Radiology presenter updated' : change.roomStatus === 'Live' ? 'Session started' : 'Session ended' });
+    } catch (error) {
+      setFeedbackError(error instanceof Error ? error.message : 'Unable to update the session.');
+    } finally {
+      setSessionSaving(false);
+    }
+  };
+
   const mins = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
   const secs = String(timerSeconds % 60).padStart(2, '0');
 
   if (!activeCase) {
     return (
       <div className="p-6 text-sm text-ink-muted">
-        No patient cases are queued for this meeting yet.
+        {meeting.roomStatus === 'Completed' ? 'This session has ended.' : 'No patient cases are available in this meeting.'}
       </div>
     );
   }
@@ -410,7 +433,7 @@ export function LiveBoardRoom({
             </span>
             <button
               type="button"
-              disabled={!actingChair} onClick={() => setTimerRunning((r) => !r)}
+              disabled={!controlsSession || meeting.roomStatus !== 'Live'} onClick={() => setTimerRunning((r) => !r)}
               aria-label={timerRunning ? 'Pause case timer' : 'Start case timer'}
               className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
             >
@@ -418,6 +441,7 @@ export function LiveBoardRoom({
             </button>
             <button
               type="button"
+              disabled={!controlsSession || meeting.roomStatus !== 'Live'}
               onClick={() => {
                 setTimerRunning(false);
                 setTimerSeconds(15 * 60);
@@ -442,6 +466,33 @@ export function LiveBoardRoom({
           </button>
         </div>
       </section>
+
+      {(coordinator || (actingChair && meeting.roomStatus === 'Live')) && meeting.roomStatus !== 'Completed' && (
+        <section aria-label="Session controls" className="rounded-lg bg-panel border border-hairline p-5 space-y-4">
+          <h3 className="font-display text-sm font-semibold text-ink">Session Controls</h3>
+          <div className="flex flex-wrap items-end gap-3">
+            {coordinator && meeting.roomStatus === 'Live' && activeCase.id === meeting.activeCaseId && <>
+              <div className="min-w-0">
+                <label htmlFor="live-presenter" className={FORM_LABEL}>Radiology Presenter</label>
+                <select id="live-presenter" className={FORM_CONTROL} value={newPresenter || activePresenter || ''} onChange={(event) => setNewPresenter(event.target.value)}>
+                  <option value="">Select a presenter</option>
+                  {clinicians.filter((person) => isRadiologist(person) && !person.disabledAt && canReadCase(person, activeCase)
+                    && person.boards.some((board) => meeting.participatingBoards.includes(board))).map((person) =>
+                    <option key={person.id} value={person.id}>{person.fullName}</option>)}
+                </select>
+              </div>
+              <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON}
+                disabled={sessionSaving || !newPresenter || newPresenter === activePresenter} onClick={() => void saveSession({ presenterId: newPresenter })}>
+                Update Presenter
+              </motion.button>
+            </>}
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={sessionSaving}
+              onClick={() => void saveSession({ roomStatus: meeting.roomStatus === 'Live' ? 'Completed' : 'Live' })}>
+              {meeting.roomStatus === 'Live' ? 'End Session' : 'Go Live'}
+            </motion.button>
+          </div>
+        </section>
+      )}
 
       {feedbackError && (
         <div role="alert" className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">

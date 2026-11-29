@@ -43,9 +43,11 @@ import {
 } from './server/access';
 import { boardHub } from './server/ws';
 import { buildDiagnosisTrendsByOrgan, buildMdtThroughputSeries, buildProcessingTimeMetrics, formatAnalyticsCsv } from './src/lib/clinicalAnalytics';
+import { canManageClinicians } from './src/lib/access';
 import { calculateConsensusQuorum, deriveStageGroup, formatConsensusReportText } from './src/lib/clinicalRules';
 import type {
   Clinician,
+  ClinicianManagement,
   MdtMeeting,
   CaseUrgency,
   ConsensusPlan,
@@ -146,11 +148,12 @@ async function logAudit(
   resourceType: string,
   resourceId: string,
   detail: string,
+  clinicianBoards?: OrganBoard[],
 ): Promise<void> {
   await db.execute(
     `INSERT INTO audit_logs (
-      id, actor_id, actor_name, actor_specialty, action, resource_type, resource_id, detail, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, actor_id, actor_name, actor_specialty, action, resource_type, resource_id, detail, created_at, clinician_boards_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       `aud-${crypto.randomUUID().slice(0, 8)}`,
       actor.id,
@@ -161,6 +164,7 @@ async function logAudit(
       resourceId,
       detail,
       new Date().toISOString(),
+      clinicianBoards ? JSON.stringify(clinicianBoards) : null,
     ],
   );
 }
@@ -294,11 +298,21 @@ async function bootstrap(): Promise<void> {
     try {
       const rows = await db.query('SELECT * FROM clinicians ORDER BY is_chair DESC, full_name ASC');
       const actor = req.clinician!;
+      if (req.query.manage === '1') {
+        if (!canManageClinicians(actor)) return deny(res);
+        const clinicians = rows.map(mapClinicianRow).flatMap((candidate) => {
+          const management = clinicianManagement(actor, candidate);
+          if (actor.isAccessAdmin) return [{ ...candidate, management }];
+          if (candidate.isAccessAdmin || !candidate.boards.some((board) => actor.boards.includes(board))) return [];
+          return [{ ...candidate, management, boards: candidate.boards.filter((board) => actor.boards.includes(board)) }];
+        });
+        return res.json({ clinicians });
+      }
       const clinicians = rows.map(mapClinicianRow).flatMap((candidate) => {
         if (actor.isAccessAdmin || actor.id === candidate.id) return [candidate];
         if (!actor.accessApproved || candidate.disabledAt || !candidate.accessApproved) return [];
         const boards = candidate.boards.filter((board) => actor.boards.includes(board));
-        return boards.length ? [{ ...candidate, boards, email: '', isAccessAdmin: false }] : [];
+        return boards.length ? [{ ...candidate, boards, email: '', isAccessAdmin: false, mustChangePassword: undefined }] : [];
       });
       res.json({ clinicians });
     } catch (err) {
@@ -341,10 +355,15 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
+      const signedIn = await db.transaction(async () => {
+        const current = await db.queryOne('SELECT * FROM clinicians WHERE id = ?' + db.forUpdate(), [String(row.id)]);
+        if (!current || current.disabled_at || current.password_hash !== row.password_hash) return null;
+        const clinician = mapClinicianRow(current);
+        return { ...(await createSession(clinician)), clinician };
+      });
+      if (!signedIn) return res.status(401).json({ error: 'Account credentials changed. Sign in again.' });
       clearFailures(lockKey);
-      const clinician = mapClinicianRow(row);
-      const session = await createSession(clinician);
-      res.json({ token: session.token, clinician });
+      res.json(signedIn);
     } catch (err) {
       fail(res, err, 'Login failed');
     }
@@ -409,7 +428,7 @@ async function bootstrap(): Promise<void> {
           const ownerId = account ? String(account.id) : `clin-${crypto.randomUUID()}`;
           const accessJson = JSON.stringify({ owner: true, approved: false, boards: [], chair: false });
           if (account) {
-            await db.execute('UPDATE clinicians SET full_name = ?, password_hash = ?, disabled_at = NULL, access_json = ? WHERE id = ?',
+            await db.execute('UPDATE clinicians SET full_name = ?, password_hash = ?, must_change_password = 0, disabled_at = NULL, access_json = ? WHERE id = ?',
               [fullName, hashPassword(password), accessJson, ownerId]);
             await revokeAllSessions(ownerId);
           } else {
@@ -473,7 +492,7 @@ async function bootstrap(): Promise<void> {
         'SELECT * FROM clinicians WHERE id = ?',
         [clinicianId],
       );
-      if (!row || row.disabled_at) {
+      if (!row || row.disabled_at || row.must_change_password) {
         res.status(404).json({ error: 'Requested clinician profile not found.' });
         return;
       }
@@ -530,59 +549,114 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
+      if (newPassword === SEED_DEMO_PASSWORD) return res.status(400).json({ error: 'Choose a different password.' });
+      const passwordHash = hashPassword(newPassword);
+      const changed = await db.transaction(async () => {
+        const current = await db.queryOne('SELECT password_hash, disabled_at, must_change_password FROM clinicians WHERE id = ?' + db.forUpdate(), [clinician.id]);
+        if (!current || current.disabled_at || current.password_hash !== row.password_hash) return false;
+        await db.execute('UPDATE clinicians SET password_hash = ?, must_change_password = 0 WHERE id = ?', [passwordHash, clinician.id]);
+        if (current.must_change_password) await revokeAllSessions(clinician.id);
+        else await revokeOtherSessions(clinician.id, req.sessionToken!);
+        await logAudit(clinician, 'PASSWORD_CHANGED', 'clinician', clinician.id, 'Changed account password.', clinician.boards);
+        return true;
+      });
+      if (!changed) return res.status(409).json({ error: 'Account credentials changed. Sign in again.' });
       clearFailures(lockKey);
-      await db.execute('UPDATE clinicians SET password_hash = ? WHERE id = ?', [
-        hashPassword(newPassword),
-        clinician.id,
-      ]);
-      await revokeOtherSessions(clinician.id, req.sessionToken!);
       boardHub.recheckAccess();
-      await logAudit(clinician, 'PASSWORD_CHANGED', 'clinician', clinician.id, 'Changed account password; other sessions signed out.');
       res.json({ ok: true });
     } catch (err) {
       fail(res, err, 'Password change failed');
     }
   });
 
-  // --- Clinician administration (board chairs only) ---
-  // Reset hands back a random one-time password; deactivation blocks sign-in and ends live sessions.
-  async function loadManagedClinician(
-    req: AuthenticatedRequest,
-    res: express.Response,
-  ): Promise<Record<string, unknown> | null> {
-    if (!req.clinician!.isAccessAdmin) {
-      res.status(403).json({ error: 'Only an access administrator can manage clinician accounts.' });
-      return null;
-    }
-    if (req.params.id === req.clinician!.id) {
-      res.status(400).json({ error: 'Manage your own account from the My Account tab.' });
-      return null;
-    }
-    const row = await db.queryOne<Record<string, unknown>>('SELECT * FROM clinicians WHERE id = ?', [req.params.id]);
-    if (!row) {
-      res.status(404).json({ error: 'Clinician not found.' });
-      return null;
-    }
-    if (mapClinicianRow(row).isAccessAdmin) {
-      deny(res);
-      return null;
-    }
-    return row;
+  // --- Clinician administration ---
+  function clinicianManagement(actor: Clinician, target: Clinician): ClinicianManagement {
+    if (!canManageClinicians(actor)) return 'none';
+    if (actor.isAccessAdmin) return target.isAccessAdmin && actor.id !== target.id ? 'none' : 'full';
+    if (actor.id === target.id || target.isAccessAdmin || target.specialty === 'MDT Coordinator') return 'none';
+    if (target.boards.length && target.boards.every((board) => actor.boards.includes(board))) return 'full';
+    return target.boards.some((board) => actor.boards.includes(board)) ? 'membership' : 'none';
   }
+
+  async function loadManagedClinician(req: AuthenticatedRequest, res: express.Response, membershipBoard?: OrganBoard) {
+    const actor = await clinicianById(req.clinician!.id, true);
+    if (!actor || !canManageClinicians(actor)) { deny(res); return null; }
+    const row = await db.queryOne('SELECT * FROM clinicians WHERE id = ?' + db.forUpdate(), [req.params.id]);
+    if (!row) { deny(res, 404); return null; }
+    const target = mapClinicianRow(row);
+    const management = clinicianManagement(actor, target);
+    if (!actor.isAccessAdmin && !target.boards.some((board) => actor.boards.includes(board))) {
+      deny(res, 404); return null;
+    }
+    if (membershipBoard ? management === 'none' || !target.boards.includes(membershipBoard)
+      || (!actor.isAccessAdmin && !actor.boards.includes(membershipBoard)) : management !== 'full') {
+      deny(res); return null;
+    }
+    return { actor, target, row };
+  }
+
+  app.post('/api/auth/clinicians', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!canManageClinicians(req.clinician!)) return deny(res);
+      const fullName = String(req.body?.fullName ?? '').trim();
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      const title = String(req.body?.title ?? '').trim();
+      const { specialty, chair = false } = req.body ?? {};
+      const boards = boardList(req.body?.boards);
+      if (!fullName || fullName.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190
+        || title.length > 160 || !VALID_ROLES.has(specialty) || typeof chair !== 'boolean' || !boards?.length
+        || (chair && specialty === 'MDT Coordinator')) {
+        return res.status(400).json({ error: 'Enter a name, email, specialty and at least one valid board.' });
+      }
+      if (email === ACCESS_OWNER_EMAIL) return res.status(409).json({ error: 'This email is reserved for owner enrolment.' });
+
+      const id = `clin-${crypto.randomUUID()}`;
+      const temporaryPassword = crypto.randomBytes(18).toString('base64url');
+      const passwordHash = hashPassword(temporaryPassword);
+      const clinician = await db.transaction(async () => {
+        const actor = await clinicianById(req.clinician!.id, true);
+        if (!actor || !canManageClinicians(actor) || (!actor.isAccessAdmin
+          && (specialty === 'MDT Coordinator' || boards.length !== 1 || !actor.boards.includes(boards[0])))) {
+          deny(res);
+          return;
+        }
+        if (await db.queryOne('SELECT id FROM clinicians WHERE email = ?', [email])) {
+          res.status(409).json({ error: 'An account already uses this email. Ask the access administrator to add board access.' });
+          return;
+        }
+        await db.execute(`INSERT INTO clinicians (id, full_name, email, password_hash, specialty, title, institution,
+          is_chair, created_at, access_json, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [id, fullName, email, passwordHash, specialty, title, actor.institution, 0, new Date().toISOString(),
+            JSON.stringify({ approved: true, boards, chair }), 1]);
+        await logAudit(actor, 'CLINICIAN_CREATED', 'clinician', id, 'Created a clinician account and issued a temporary password.', boards);
+        return clinicianById(id);
+      });
+      if (!res.headersSent) res.status(201).json({ clinician, temporaryPassword });
+    } catch (err) {
+      if (['ER_DUP_ENTRY', 'SQLITE_CONSTRAINT_UNIQUE'].includes((err as { code?: string }).code ?? '')) {
+        return res.status(409).json({ error: 'An account already uses this email.' });
+      }
+      fail(res, err, 'Failed to create clinician');
+    }
+  });
 
   app.post('/api/auth/clinicians/:id/reset-password', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const target = await loadManagedClinician(req, res);
+      if (!canManageClinicians(req.clinician!) || req.clinician!.id === req.params.id) return deny(res);
+      const temporaryPassword = crypto.randomBytes(18).toString('base64url');
+      const hash = hashPassword(temporaryPassword);
+      const target = await db.transaction(async () => {
+        const account = await loadManagedClinician(req, res);
+        if (!account) return;
+        const { actor, target } = account;
+        await db.execute('UPDATE clinicians SET password_hash = ?, must_change_password = 1 WHERE id = ?', [hash, target.id]);
+        await revokeAllSessions(target.id);
+        await logAudit(actor, 'PASSWORD_RESET', 'clinician', target.id, 'Issued a new temporary password.', target.boards);
+        return target;
+      });
       if (!target) return;
-      const temporaryPassword = crypto.randomBytes(12).toString('base64url');
-      await db.execute('UPDATE clinicians SET password_hash = ? WHERE id = ?', [
-        hashPassword(temporaryPassword),
-        String(target.id),
-      ]);
-      await revokeAllSessions(String(target.id));
-      boardHub.disconnectClinician(String(target.id));
-      clearFailures(`login:${String(target.email).toLowerCase()}`);
-      await logAudit(req.clinician!, 'PASSWORD_RESET', 'clinician', String(target.id), `Reset the password for ${String(target.full_name)}; their sessions were ended.`);
+      boardHub.disconnectClinician(target.id);
+      clearFailures(`login:${target.email.toLowerCase()}`);
       res.json({ temporaryPassword });
     } catch (err) {
       fail(res, err, 'Password reset failed');
@@ -592,36 +666,30 @@ async function bootstrap(): Promise<void> {
   for (const [verb, deactivate] of [['deactivate', true], ['reactivate', false]] as const) {
     app.post(`/api/auth/clinicians/:id/${verb}`, requireAuth, async (req: AuthenticatedRequest, res) => {
       try {
-        const target = await loadManagedClinician(req, res);
-        if (!target) return;
-        await db.execute('UPDATE clinicians SET disabled_at = ? WHERE id = ?', [
-          deactivate ? new Date().toISOString() : null,
-          String(target.id),
-        ]);
-        if (deactivate) {
-          await revokeAllSessions(String(target.id));
-          boardHub.disconnectClinician(String(target.id));
-        }
-        await logAudit(
-          req.clinician!,
-          deactivate ? 'CLINICIAN_DEACTIVATED' : 'CLINICIAN_REACTIVATED',
-          'clinician',
-          String(target.id),
-          `${deactivate ? 'Deactivated' : 'Reactivated'} the account of ${String(target.full_name)}.`,
-        );
-        const updated = await db.queryOne<Record<string, unknown>>('SELECT * FROM clinicians WHERE id = ?', [String(target.id)]);
-        res.json({ clinician: mapClinicianRow(updated!) });
+        if (!canManageClinicians(req.clinician!) || req.clinician!.id === req.params.id) return deny(res);
+        const clinician = await db.transaction(async () => {
+          const account = await loadManagedClinician(req, res);
+          if (!account) return;
+          const { actor, target, row } = account;
+          const disabledAt = deactivate ? new Date().toISOString() : null;
+          await db.execute('UPDATE clinicians SET disabled_at = ? WHERE id = ?', [disabledAt, target.id]);
+          if (deactivate) await revokeAllSessions(target.id);
+          await logAudit(actor, deactivate ? 'CLINICIAN_DEACTIVATED' : 'CLINICIAN_REACTIVATED',
+            'clinician', target.id, deactivate ? 'Deactivated the account.' : 'Reactivated the account.', target.boards);
+          return mapClinicianRow({ ...row, disabled_at: disabledAt });
+        });
+        if (!clinician) return;
+        if (deactivate) boardHub.disconnectClinician(clinician.id);
+        res.json({ clinician });
       } catch (err) {
         fail(res, err, `Failed to ${verb} clinician`);
       }
     });
   }
 
-  // --- Patient Cases CRUD ---
-  // Archived cases are hidden from the registry; ?archived=1 lists only those.
   app.patch('/api/auth/clinicians/:id/access', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      if (!req.clinician!.isAccessAdmin) return deny(res);
+      if (!canManageClinicians(req.clinician!)) return deny(res);
       const boards = boardList(req.body?.boards);
       const { specialty, approved, chair } = req.body ?? {};
       if (!boards || !VALID_ROLES.has(specialty) || typeof approved !== 'boolean' || typeof chair !== 'boolean'
@@ -629,18 +697,22 @@ async function bootstrap(): Promise<void> {
         return res.status(400).json({ error: 'Choose a verified specialty and valid board access.' });
       }
       const clinician = await db.transaction(async () => {
-        const row = await db.queryOne('SELECT * FROM clinicians WHERE id = ?' + db.forUpdate(), [req.params.id]);
-        if (!row) return null;
+        const account = await loadManagedClinician(req, res);
+        if (!account) return;
+        const { actor, target, row } = account;
+        if (!actor.isAccessAdmin && (specialty === 'MDT Coordinator' || boards.some((board) => !actor.boards.includes(board)))) {
+          deny(res); return;
+        }
         const currentAccess = JSON.parse(String(row.access_json || '{}'));
-        const access = { owner: currentAccess.owner === true, approved, boards: approved ? boards : [], chair: approved && chair };
+        const access = { owner: currentAccess.owner === true, approved, boards, chair: approved && chair };
         const accessJson = JSON.stringify(access);
-        await db.execute('UPDATE clinicians SET specialty = ?, access_json = ? WHERE id = ?', [specialty, accessJson, req.params.id]);
-        await revokeAllSessions(req.params.id);
-        await logAudit(req.clinician!, 'CLINICIAN_ACCESS_UPDATED', 'clinician', req.params.id,
-          JSON.stringify({ previousSpecialty: row.specialty, previousAccess: row.access_json, specialty, ...access }));
+        await db.execute('UPDATE clinicians SET specialty = ?, access_json = ? WHERE id = ?', [specialty, accessJson, target.id]);
+        await revokeAllSessions(target.id);
+        await logAudit(actor, 'CLINICIAN_ACCESS_UPDATED', 'clinician', target.id,
+          `Changed clinician access to ${specialty} (${approved ? 'approved' : 'pending'}).`, [...new Set([...target.boards, ...boards])]);
         return mapClinicianRow({ ...row, specialty, access_json: accessJson });
       });
-      if (!clinician) return deny(res, 404);
+      if (!clinician) return;
       boardHub.disconnectClinician(clinician.id);
       res.json({ clinician });
     } catch (err) {
@@ -648,6 +720,31 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  app.delete('/api/auth/clinicians/:id/boards/:board', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const board = req.params.board as OrganBoard;
+      if (!canManageClinicians(req.clinician!) || !VALID_BOARDS.has(board)) return deny(res);
+      const changed = await db.transaction(async () => {
+        const account = await loadManagedClinician(req, res, board);
+        if (!account) return false;
+        const { actor, target, row } = account;
+        const boards = target.boards.filter((item) => item !== board);
+        const approved = target.accessApproved && boards.length > 0;
+        const access = { ...JSON.parse(String(row.access_json || '{}')), approved, chair: approved && target.isChair, boards };
+        await db.execute('UPDATE clinicians SET access_json = ? WHERE id = ?', [JSON.stringify(access), target.id]);
+        await revokeAllSessions(target.id);
+        await logAudit(actor, 'CLINICIAN_BOARD_REMOVED', 'clinician', target.id, `Removed ${board} board access.`, [board]);
+        return true;
+      });
+      if (!changed) return;
+      boardHub.disconnectClinician(req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err, 'Failed to remove board membership');
+    }
+  });
+
+  // --- Patient Cases CRUD ---
   app.get('/api/cases', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const archivedClause = req.query.archived === '1' ? 'NOT NULL' : 'NULL';
@@ -1383,9 +1480,21 @@ async function bootstrap(): Promise<void> {
           if (!prepared) return res.status(409).json({ error: 'Confirm an eligible chair and presenter for every case before launching.' });
           activeCaseId = agenda[0].caseId;
         } else if (current.roomStatus === 'Live' && (status === 'Live' || status === 'Completed')) {
-          if (!chair) return deny(res);
+          if (!coordinator && !chair) return deny(res);
+          if ('presenterId' in req.body) {
+            if (!coordinator || status !== 'Live' || !current.activeCaseId || req.body.handover || 'activeCaseId' in req.body) return deny(res);
+            const patientCase = await loadCase(current.activeCaseId, true);
+            const presenter = await clinicianById(req.body.presenterId);
+            if (!patientCase || !presenter || !isRadiologist(presenter) || !canReadCase(presenter, patientCase)
+              || !presenter.boards.some((board) => current.participatingBoards.includes(board))) {
+              return res.status(400).json({ error: 'Choose an eligible radiologist for the active case.' });
+            }
+            agenda = agenda.map((item) => item.caseId === current.activeCaseId
+              ? { ...item, presenterId: presenter.id, presenterName: presenter.fullName, presenterSpecialty: presenter.specialty }
+              : item);
+          }
           if (req.body.handover) {
-            if (actor.id !== current.chairId || !current.deputyId || status !== 'Live') return deny(res);
+            if (!chair || actor.id !== current.chairId || !current.deputyId || status !== 'Live') return deny(res);
             const deputy = await clinicianById(current.deputyId);
             if (!deputy || !isSpecialist(deputy) || !deputy.isChair || !current.participatingBoards.every((board) => deputy.boards.includes(board))) return deny(res);
             assignments.actingChairId = deputy.id;
@@ -1764,6 +1873,14 @@ async function bootstrap(): Promise<void> {
       const logs = [];
       if (actor.isAccessAdmin) {
         logs.push(...(await db.query("SELECT * FROM audit_logs WHERE resource_type = 'clinician' ORDER BY created_at DESC LIMIT 80")).map(mapAuditRow));
+      }
+      if (isCoordinator(actor) && !actor.isAccessAdmin) {
+        const rows = await db.query("SELECT * FROM audit_logs WHERE resource_type = 'clinician' AND clinician_boards_json IS NOT NULL ORDER BY created_at DESC");
+        for (const row of rows) {
+          const boards = boardList(JSON.parse(String(row.clinician_boards_json)));
+          if (boards?.length && boards.every((board) => actor.boards.includes(board))) logs.push(mapAuditRow(row));
+          if (logs.length >= 80) break;
+        }
       }
       if (isCoordinator(actor) || (isSpecialist(actor) && actor.isChair)) {
         const rows = await db.query("SELECT * FROM audit_logs WHERE resource_type IN ('patient_case', 'mdt_meeting') ORDER BY created_at DESC");

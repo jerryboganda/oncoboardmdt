@@ -7,6 +7,7 @@ import type {
   CaseStatus,
   CaseUrgency,
   Clinician,
+  ManagedClinician,
   ConsensusActionItem,
   ConsensusVote,
   DbSystemInfo,
@@ -70,6 +71,16 @@ export const api = {
   getSystemStatus: () => requestJson<DbSystemInfo & { aiConfigured: boolean }>('/api/system/status'),
 
   getAuthConfig: () => requestJson<{ demoMode: boolean; registrationOpen: boolean }>('/api/auth/config'),
+
+  getManagedClinicians: () => requestJson<{ clinicians: ManagedClinician[] }>('/api/auth/clinicians?manage=1'),
+
+  createClinician: (payload: { fullName: string; email: string; title: string; specialty: SpecialtyRole; boards: OrganBoard[]; chair: boolean }) =>
+    requestJson<{ clinician: Clinician; temporaryPassword: string }>('/api/auth/clinicians', {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+
+  removeClinicianBoard: (id: string, board: OrganBoard) =>
+    requestJson<{ ok: true }>(`/api/auth/clinicians/${encodeURIComponent(id)}/boards/${encodeURIComponent(board)}`, { method: 'DELETE' }),
 
   getClinicians: () => requestJson<{ clinicians: Clinician[] }>('/api/auth/clinicians'),
 
@@ -293,6 +304,7 @@ export const api = {
     meetingId: string,
     payload: Partial<{
       revision: number;
+      presenterId: string;
       chairId: string;
       deputyId: string;
       participatingBoards: OrganBoard[];

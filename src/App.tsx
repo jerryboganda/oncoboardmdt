@@ -3,6 +3,7 @@ import { MotionConfig } from 'motion/react';
 import { AuditAndInfraView } from './components/AuditAndInfraView';
 import { CaseDossierView } from './components/CaseDossierView';
 import { ClinicalAnalyticsView } from './components/ClinicalAnalyticsView';
+import { CliniciansView } from './components/CliniciansView';
 import { ClinicianAuthModal } from './components/ClinicianAuthModal';
 import { CommandPalette } from './components/CommandPalette';
 import { DashboardView } from './components/DashboardView';
@@ -15,7 +16,7 @@ import { ToastProvider, useToast } from './components/ToastProvider';
 import { TopBar } from './components/TopBar';
 import type { CommandActionPayload } from './lib/commandSearch';
 import type { BoardColorKey } from './lib/organPalette';
-import { canAudit, isCoordinator, SECONDARY_BUTTON } from './lib/access';
+import { canAudit, canManageClinicians, isCoordinator, SECONDARY_BUTTON } from './lib/access';
 import { api, getAuthToken, setAuthToken, setSessionExpiredHandler } from './services/api';
 import type { Clinician, MdtMeeting, OrganBoard, PatientCase } from './types';
 
@@ -63,7 +64,7 @@ function OncoBoardShell() {
   // Every read needs a session, so the workspace loads only after sign-in.
   const loadWorkspace = useCallback(async (actor: Clinician) => {
     const token = getAuthToken();
-    if (!actor.accessApproved) {
+    if (!actor.accessApproved || actor.mustChangePassword) {
       setCases([]); setArchivedCases([]); setMeetings([]); setArchivedMeetings([]);
       setOpenCaseId(null); setActiveMeetingId(null);
       return;
@@ -158,7 +159,8 @@ function OncoBoardShell() {
     };
   }, [activeClinician?.id, loadWorkspace]);
 
-  const canCreate = Boolean(activeClinician && isCoordinator(activeClinician));
+  const canCreate = Boolean(activeClinician && !activeClinician.mustChangePassword && isCoordinator(activeClinician));
+  const cliniciansAllowed = Boolean(activeClinician && canManageClinicians(activeClinician));
   const auditAllowed = Boolean(activeClinician && canAudit(activeClinician));
 
   const handleToggleTheme = useCallback(() => {
@@ -176,7 +178,7 @@ function OncoBoardShell() {
   }, [theme, pushToast]);
 
   const handleSelectSection = (section: ActiveNavSection) => {
-    if (section === 'audit' && !auditAllowed) return;
+    if ((section === 'audit' && !auditAllowed) || (section === 'clinicians' && !cliniciansAllowed)) return;
     setActiveSection(section);
     setOpenCaseId(null);
   };
@@ -249,7 +251,7 @@ function OncoBoardShell() {
           setActiveSection('live-board');
           break;
         case 'navigate-section':
-          if (action.section === 'audit' && !auditAllowed) break;
+          if ((action.section === 'audit' && !auditAllowed) || (action.section === 'clinicians' && !cliniciansAllowed)) break;
           setActiveSection(action.section);
           setOpenCaseId(null);
           break;
@@ -269,7 +271,7 @@ function OncoBoardShell() {
           break;
       }
     },
-    [activeSection, handleToggleTheme, canCreate, auditAllowed],
+    [activeSection, handleToggleTheme, canCreate, auditAllowed, cliniciansAllowed],
   );
 
   const activeMeeting =
@@ -300,6 +302,10 @@ function OncoBoardShell() {
     breadcrumbParent = 'Live Session';
     breadcrumbCurrent = activeMeeting?.title ?? 'Live Tumour Board Room';
     activeBoardAccent = activeMeeting?.organBoard ?? 'Multi-Organ';
+  } else if (activeSection === 'clinicians') {
+    breadcrumbParent = 'Administration';
+    breadcrumbCurrent = 'Clinicians';
+    activeBoardAccent = null;
   } else if (activeSection === 'audit') {
     breadcrumbParent = 'Governance';
     breadcrumbCurrent = 'Audit Trail & MySQL Architecture';
@@ -363,11 +369,18 @@ function OncoBoardShell() {
                 Sign In
               </button>
             </div>
+          ) : activeClinician?.mustChangePassword ? (
+            <section aria-label="Account setup" className="mx-4 mt-6 rounded-lg bg-panel border border-hairline p-5 space-y-4">
+              <h2 className="font-display text-sm font-semibold text-ink">Change Temporary Password</h2>
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => setAuthModalOpen(true)}>Open My Account</button>
+            </section>
+          ) : activeSection === 'clinicians' && cliniciansAllowed && activeClinician ? (
+            <CliniciansView key={activeClinician.id} actor={activeClinician} onChanged={() => void loadWorkspace(activeClinician).catch(() => undefined)} />
           ) : activeClinician && !activeClinician.accessApproved && activeSection !== 'audit' ? (
             <section aria-label="Account access" className="mx-4 mt-6 rounded-lg bg-panel border border-hairline p-5 space-y-4">
               <h2 className="font-display text-sm font-semibold text-ink">{activeClinician.isAccessAdmin ? 'Access Administration' : 'Clinical access pending'}</h2>
               <p className="text-xs text-ink-muted">{activeClinician.isAccessAdmin ? 'Open Clinicians to verify specialties and manage board access.' : 'An access administrator must approve your specialty and assign a board.'}</p>
-              <button type="button" className={SECONDARY_BUTTON} onClick={() => setAuthModalOpen(true)}>{activeClinician.isAccessAdmin ? 'Open Clinicians' : 'Open Account'}</button>
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => activeClinician.isAccessAdmin ? handleSelectSection('clinicians') : setAuthModalOpen(true)}>{activeClinician.isAccessAdmin ? 'Open Clinicians' : 'Open Account'}</button>
             </section>
           ) : (
             <PageTransition viewKey={pageViewKey}>
@@ -429,6 +442,7 @@ function OncoBoardShell() {
                 <LiveBoardRoom
                   key={activeMeeting.id + tokenVersion}
                   meeting={activeMeeting}
+                  clinicians={clinicians}
                   cases={cases}
                   clinician={activeClinician}
                   tokenVersion={tokenVersion}
@@ -467,7 +481,8 @@ function OncoBoardShell() {
           setOpenCaseId(null);
           setSelectedOrgan('All');
           setCases([]); setArchivedCases([]); setMeetings([]); setArchivedMeetings([]); setClinicians([]);
-          setActiveSection(clinician.accessApproved && clinician.isChair ? 'meetings' : 'registry');
+          setActiveSection(clinician.isAccessAdmin && !clinician.mustChangePassword ? 'clinicians'
+            : clinician.accessApproved && clinician.isChair && !clinician.mustChangePassword ? 'meetings' : 'registry');
           setBootError(null);
           loadWorkspace(clinician).catch((err) =>
             setBootError(err instanceof Error ? err.message : 'Unable to load the clinical workspace.'),

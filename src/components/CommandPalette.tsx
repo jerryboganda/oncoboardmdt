@@ -8,7 +8,7 @@ import {
   type CommandCategory,
 } from '../lib/commandSearch';
 import { getOrganBoardTheme } from '../lib/organPalette';
-import { canAudit, isCoordinator } from '../lib/access';
+import { canAudit, canManageClinicians, isCoordinator } from '../lib/access';
 import type { Clinician, MdtMeeting, PatientCase } from '../types';
 import { CLINICAL_SPRING } from './MotionPrimitives';
 
@@ -44,8 +44,10 @@ export function CommandPalette({
 
   const allItems = useMemo(
     () => buildCommandItems(cases, meetings, theme).filter(({ action }) => {
-      if (action.type === 'new-case') return clinician && isCoordinator(clinician);
-      if (action.type === 'navigate-section') return clinician && (action.section === 'audit' ? canAudit(clinician) : clinician.accessApproved);
+      if (action.type === 'new-case') return clinician && !clinician.mustChangePassword && isCoordinator(clinician);
+      if (action.type === 'navigate-section') return clinician && !clinician.mustChangePassword
+        && (action.section === 'audit' ? canAudit(clinician)
+          : action.section === 'clinicians' ? canManageClinicians(clinician) : clinician.accessApproved);
       if (action.type === 'filter-board') return clinician?.boards.includes(action.board) || cases.some((item) => item.organBoard === action.board);
       return true;
     }),

@@ -1,0 +1,256 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { motion } from 'motion/react';
+import { Plus, X } from 'lucide-react';
+import { FORM_CONTROL, FORM_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../lib/access';
+import { api } from '../services/api';
+import type { Clinician, ManagedClinician, OrganBoard, SpecialtyRole } from '../types';
+import { SPECIALTIES } from './ClinicianAuthModal';
+import { SpringModal } from './MotionPrimitives';
+import { useToast } from './ToastProvider';
+
+const BOARDS: OrganBoard[] = ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'];
+const ERROR_CLASS = 'p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300';
+type Editor = {
+  fullName: string;
+  email: string;
+  title: string;
+  specialty: SpecialtyRole;
+  boards: OrganBoard[];
+  approved: boolean;
+  chair: boolean;
+};
+const emptyEditor = (board?: OrganBoard): Editor => ({
+  fullName: '', email: '', title: '', specialty: 'Medical Oncology', boards: board ? [board] : [], approved: true, chair: false,
+});
+
+export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChanged: () => void }) {
+  const { pushToast } = useToast();
+  const permittedBoards = actor.isAccessAdmin ? BOARDS : actor.boards;
+  const specialties = SPECIALTIES.filter((item) => actor.isAccessAdmin || item !== 'MDT Coordinator');
+  const [directory, setDirectory] = useState<ManagedClinician[]>([]);
+  const [board, setBoard] = useState<OrganBoard | 'All' | 'Unassigned'>('All');
+  const [status, setStatus] = useState('All');
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState<{ target: ManagedClinician | null; form: Editor } | null>(null);
+  const [password, setPassword] = useState<{ email: string; value: string } | null>(null);
+  const [removal, setRemoval] = useState<{ target: ManagedClinician; board: OrganBoard } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api.getManagedClinicians().then(({ clinicians }) => {
+      if (active) setDirectory(clinicians);
+    }).catch((error: Error) => {
+      if (active) setMessage(error.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [actor.id]);
+
+  const updateForm = (patch: Partial<Editor>) => {
+    setEdit((current) => current ? { ...current, form: { ...current.form, ...patch } } : null);
+  };
+
+  const setBoardMembership = (item: OrganBoard, checked: boolean) => {
+    if (!edit) return;
+    const boards = checked ? [...edit.form.boards, item] : edit.form.boards.filter((value) => value !== item);
+    updateForm({ boards, ...(boards.length ? {} : { approved: false, chair: false }) });
+  };
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      await action();
+      onChanged();
+      const { clinicians } = await api.getManagedClinicians();
+      setDirectory(clinicians);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to update the clinician directory.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!edit) return;
+    const { target, form } = edit;
+    await run(async () => {
+      if (target) {
+        await api.updateAccess(target.id, { specialty: form.specialty, approved: form.approved, chair: form.chair, boards: form.boards });
+        pushToast({ title: 'Clinician access saved' });
+      } else {
+        const { clinician, temporaryPassword } = await api.createClinician({
+          fullName: form.fullName, email: form.email, title: form.title, specialty: form.specialty, boards: form.boards, chair: form.chair,
+        });
+        setPassword({ email: clinician.email, value: temporaryPassword });
+        pushToast({ title: 'Clinician account created' });
+      }
+      setEdit(null);
+    });
+  };
+
+  const accountStatus = (item: Clinician) => item.disabledAt ? 'Deactivated' : item.accessApproved ? 'Active' : 'Pending';
+  const visible = directory.filter((item) =>
+    (board === 'All' || (board === 'Unassigned' ? !item.boards.length : item.boards.includes(board)))
+      && (status === 'All' || status === accountStatus(item)));
+  const close = () => {
+    if (busy) return;
+    setEdit(null); setPassword(null); setRemoval(null); setMessage('');
+  };
+
+  const modalTitle = edit ? edit.target ? 'Edit Clinician Access' : 'Create Clinician'
+    : removal ? 'Remove Board Access' : 'Temporary Password';
+
+  return (
+    <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-6">
+      {message && !edit && !removal && !password && <p role="alert" className={ERROR_CLASS}>{message}</p>}
+      <section aria-label="Clinician roster" className="rounded-lg bg-panel border border-hairline overflow-hidden">
+        <div className="p-4 border-b border-hairline flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="clinicians-board" className={FORM_LABEL}>Board</label>
+              <select id="clinicians-board" className={FORM_CONTROL} value={board} onChange={(event) => setBoard(event.target.value as typeof board)}>
+                <option value="All">All Boards</option>
+                {actor.isAccessAdmin && <option value="Unassigned">Unassigned</option>}
+                {permittedBoards.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="clinicians-status" className={FORM_LABEL}>Status</label>
+              <select id="clinicians-status" className={FORM_CONTROL} value={status} onChange={(event) => setStatus(event.target.value)}>
+                <option value="All">All Statuses</option>
+                {['Pending', 'Active', 'Deactivated'].map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </div>
+          </div>
+          <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={() => {
+            setMessage('');
+            setEdit({ target: null, form: emptyEditor(board !== 'All' && board !== 'Unassigned' ? board : permittedBoards.length === 1 ? permittedBoards[0] : undefined) });
+          }}><Plus className="h-4 w-4" aria-hidden="true" />Create Clinician</motion.button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead><tr className="border-b border-hairline bg-slate-50/70 dark:bg-slate-900/50 text-xs font-medium text-slate-500 dark:text-slate-400">
+              {['Clinician', 'Specialty', 'Boards', 'Status', 'Actions'].map((label) => <th key={label} scope="col" className="py-2.5 px-3 whitespace-nowrap">{label}</th>)}
+            </tr></thead>
+            <tbody className="divide-y divide-hairline text-xs">
+              {loading ? Array.from({ length: 4 }, (_, index) => <tr key={index} aria-hidden="true"><td colSpan={5} className="py-3 px-3"><div className="h-4 w-48 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" /></td></tr>)
+                : visible.map((item, index) => (
+                  <motion.tr key={item.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16, delay: Math.min(index * 0.025, 0.15) }}
+                    className="group hover:bg-slate-50/90 dark:hover:bg-slate-800/45 transition-colors">
+                    <td className="py-3 px-3 align-top"><p className="font-medium text-ink">{item.fullName}</p><p className="mt-0.5 text-[11px] text-ink-muted">{item.email}</p></td>
+                    <td className="py-3 px-3 align-top">{item.specialty}{item.isAccessAdmin && <p className="mt-0.5 text-[11px] text-ink-muted">Master Administrator</p>}</td>
+                    <td className="py-3 px-3 align-top">{item.boards.join(', ') || 'Unassigned'}</td>
+                    <td className="py-3 px-3 align-top">{accountStatus(item)}{item.mustChangePassword && !item.disabledAt && <p className="mt-0.5 text-[11px] text-ink-muted">Password change required</p>}</td>
+                    <td className="py-3 px-3 align-top text-right">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {item.management === 'full' && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
+                          aria-label={`Edit access for ${item.fullName}`} onClick={() => {
+                            setMessage('');
+                            setEdit({ target: item, form: { ...item, approved: item.accessApproved, chair: item.isChair } });
+                          }}>Edit Access</motion.button>}
+                        {item.management === 'membership' && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
+                          aria-label={`Remove board access for ${item.fullName}`} onClick={() => {
+                            setMessage('');
+                            setRemoval({ target: item, board: item.boards.includes(board as OrganBoard) ? board as OrganBoard : item.boards[0] });
+                          }}>Remove Board Access</motion.button>}
+                        {item.management === 'full' && item.id !== actor.id && <>
+                          <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
+                            aria-label={`Reset password for ${item.fullName}`} onClick={() => void run(async () => {
+                              const { temporaryPassword } = await api.resetClinicianPassword(item.id);
+                              setPassword({ email: item.email, value: temporaryPassword });
+                              pushToast({ title: 'Temporary password issued' });
+                            })}>Reset Password</motion.button>
+                          <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
+                            aria-label={`${item.disabledAt ? 'Reactivate' : 'Deactivate'} ${item.fullName}`} onClick={() => void run(async () => {
+                              await (item.disabledAt ? api.reactivateClinician(item.id) : api.deactivateClinician(item.id));
+                              pushToast({ title: item.disabledAt ? 'Clinician reactivated' : 'Clinician deactivated' });
+                            })}>{item.disabledAt ? 'Reactivate' : 'Deactivate'}</motion.button>
+                        </>}
+                        {item.management === 'none' && <span className="text-ink-muted">View only</span>}
+                      </div>
+                    </td>
+                  </motion.tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+        {!loading && !visible.length && <p className="py-12 px-6 text-center text-sm font-medium text-ink">No clinicians match these filters.</p>}
+      </section>
+
+      <SpringModal open={Boolean(edit || password || removal)} onClose={close} labelledBy="clinician-editor-title" maxWidthClass="max-w-2xl">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-hairline">
+          <h2 id="clinician-editor-title" className="font-display text-base font-semibold">{modalTitle}</h2>
+          <motion.button type="button" whileTap={{ scale: 0.96 }} className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+            aria-label="Close clinician editor" disabled={busy} onClick={close}><X className="h-5 w-5" aria-hidden="true" /></motion.button>
+        </div>
+        {edit && <form className="p-6 space-y-4" onSubmit={save}>
+          {message && <p role="alert" className={ERROR_CLASS}>{message}</p>}
+          {edit.target ? <p className="text-sm text-ink">{edit.target.fullName}</p> :
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label htmlFor="clinician-name" className={FORM_LABEL}>Full Name *</label><input id="clinician-name" className={FORM_CONTROL} maxLength={160} required value={edit.form.fullName} onChange={(event) => updateForm({ fullName: event.target.value })} /></div>
+              <div><label htmlFor="clinician-email" className={FORM_LABEL}>Sign-in Email *</label><input id="clinician-email" type="email" className={FORM_CONTROL} maxLength={190} required value={edit.form.email} onChange={(event) => updateForm({ email: event.target.value })} /></div>
+              <div><label htmlFor="clinician-title" className={FORM_LABEL}>Clinical Title</label><input id="clinician-title" className={FORM_CONTROL} maxLength={160} value={edit.form.title} onChange={(event) => updateForm({ title: event.target.value })} /></div>
+            </div>}
+          <div><label htmlFor="clinician-specialty" className={FORM_LABEL}>Verified Specialty *</label>
+            <select id="clinician-specialty" className={FORM_CONTROL} value={edit.form.specialty} onChange={(event) => updateForm({ specialty: event.target.value as SpecialtyRole, chair: false })}>
+              {specialties.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+          {!actor.isAccessAdmin && !edit.target ? <div>
+            <label htmlFor="clinician-assigned-board" className={FORM_LABEL}>Organ Board *</label>
+            <select id="clinician-assigned-board" className={FORM_CONTROL} required value={edit.form.boards[0] ?? ''} onChange={(event) => updateForm({ boards: event.target.value ? [event.target.value as OrganBoard] : [] })}>
+              <option value="">Choose a board</option>
+              {permittedBoards.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div> : <fieldset className="space-y-2">
+            <legend className={FORM_LABEL}>Organ Boards</legend>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {permittedBoards.map((item) => <label key={item} className={FORM_LABEL}>
+                <input type="checkbox" checked={edit.form.boards.includes(item)} onChange={(event) => setBoardMembership(item, event.target.checked)} /> {item}
+              </label>)}
+            </div>
+          </fieldset>}
+          {edit.target && <label className={FORM_LABEL}>
+            <input type="checkbox" checked={edit.form.approved} disabled={!edit.form.boards.length}
+              onChange={(event) => updateForm({ approved: event.target.checked, chair: event.target.checked && edit.form.chair })} /> Approve clinical access
+          </label>}
+          {(!edit.target || edit.form.approved) && edit.form.specialty !== 'MDT Coordinator' && <label className={FORM_LABEL}>
+            <input type="checkbox" checked={edit.form.chair} onChange={(event) => updateForm({ chair: event.target.checked })} /> Eligible to chair a meeting
+          </label>}
+          <motion.button type="submit" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy || (!edit.target && !edit.form.boards.length)}>
+            {busy ? 'Saving...' : edit.target ? 'Save Access' : 'Create Clinician'}
+          </motion.button>
+        </form>}
+        {password && <div className="p-6 space-y-4">
+          <p className="text-sm text-ink">{password.email}</p>
+          <p className="text-xs text-ink-muted">Share this password securely. The clinician must replace it before using the app. This password is shown once.</p>
+          <p className="font-mono text-sm text-ink select-all break-all" aria-label="Temporary password">{password.value}</p>
+          <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={close}>Done</motion.button>
+        </div>}
+        {removal && <form className="p-6 space-y-4" onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            await api.removeClinicianBoard(removal.target.id, removal.board);
+            setRemoval(null);
+            pushToast({ title: 'Board access removed' });
+          });
+        }}>
+          {message && <p role="alert" className={ERROR_CLASS}>{message}</p>}
+          <p className="text-sm text-ink">{removal.target.fullName}</p>
+          <div><label htmlFor="remove-board" className={FORM_LABEL}>Organ Board</label>
+            <select id="remove-board" className={FORM_CONTROL} value={removal.board} onChange={(event) => setRemoval({ ...removal, board: event.target.value as OrganBoard })}>
+              {removal.target.boards.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+          <motion.button type="submit" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy}>{busy ? 'Removing...' : 'Remove Access'}</motion.button>
+        </form>}
+      </SpringModal>
+    </div>
+  );
+}

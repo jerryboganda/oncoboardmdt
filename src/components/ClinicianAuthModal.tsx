@@ -1,9 +1,7 @@
-import { motion } from 'motion/react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { LogOut, X } from 'lucide-react';
 import { api, setAuthToken } from '../services/api';
-import { FORM_CONTROL, FORM_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../lib/access';
-import type { Clinician, OrganBoard, SpecialtyRole } from '../types';
+import type { Clinician, SpecialtyRole } from '../types';
 import { SlidingHighlight, SpringModal } from './MotionPrimitives';
 import { useToast } from './ToastProvider';
 
@@ -18,7 +16,7 @@ interface ClinicianAuthModalProps {
   onSignedOut: () => void;
 }
 
-const SPECIALTIES: SpecialtyRole[] = [
+export const SPECIALTIES: SpecialtyRole[] = [
   'Medical Oncology',
   'Surgical Oncology',
   'Radiation Oncology',
@@ -38,14 +36,11 @@ export function ClinicianAuthModal({
   onSignedOut,
 }: ClinicianAuthModalProps) {
   const { pushToast } = useToast();
-  const [mode, setMode] = useState<'switch' | 'login' | 'register' | 'account' | 'admin'>('switch');
+  const [mode, setMode] = useState<'switch' | 'login' | 'register' | 'account'>('switch');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [managed, setManaged] = useState<Clinician[]>([]);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [tempPassword, setTempPassword] = useState<{ name: string; password: string } | null>(null);
   const [fullName, setFullName] = useState('');
   const [specialty, setSpecialty] = useState<SpecialtyRole>('Medical Oncology');
   const [title, setTitle] = useState('Attending Oncologist');
@@ -81,6 +76,8 @@ export function ClinicianAuthModal({
       const res = await api.login(email, password);
       setAuthToken(res.token);
       onAuthenticated(res.clinician, res.token);
+      setPassword('');
+      if (res.clinician.mustChangePassword) { setMode('account'); return; }
       pushToast({
         title: `Signed in as ${res.clinician.fullName}`,
         description: res.clinician.specialty,
@@ -123,6 +120,13 @@ export function ClinicianAuthModal({
       await api.changePassword(currentPassword, newPassword);
       setCurrentPassword('');
       setNewPassword('');
+      if (activeClinician?.mustChangePassword) {
+        setAuthToken(null);
+        setMode('login');
+        onSignedOut();
+        pushToast({ title: 'Password changed', description: 'Sign in with your new password.' });
+        return;
+      }
       pushToast({
         title: 'Password changed',
         description: 'Your other signed-in sessions have been ended.',
@@ -157,104 +161,13 @@ export function ClinicianAuthModal({
     });
   };
 
-  const canManageAccount = Boolean(activeClinician) && !demoMode;
-  const [editing, setEditing] = useState<Clinician | null>(null);
-  const canAdminister = Boolean(activeClinician?.isAccessAdmin);
-  const saveAccess = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!editing) return;
-    setBusyId(editing.id);
-    setError(null);
-    try {
-      const { clinician } = await api.updateAccess(editing.id, {
-        specialty: editing.specialty, approved: editing.accessApproved, chair: editing.isChair, boards: editing.boards,
-      });
-      setManaged((items) => items.map((item) => item.id === clinician.id ? clinician : item));
-      setEditing(null);
-      pushToast({ title: 'Clinician access saved' });
-      if (clinician.id === activeClinician?.id) onSignedOut();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save clinician access.');
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const restricted = Boolean(activeClinician?.mustChangePassword);
+  const canManageAccount = Boolean(activeClinician) && (!demoMode || restricted);
   const tabs = (
-    [
-      ['account', 'My Account'],
-      ['switch', 'Switch MDT Specialist'],
-      ['login', 'Password Sign-In'],
-      ['register', 'Register Clinician'],
-      ['admin', 'Clinicians'],
-    ] as const
-  ).filter(([id]) =>
-    id === 'account'
-      ? canManageAccount
-      : id === 'switch'
-        ? demoMode
-        : id === 'register'
-          ? registrationOpen
-          : id === 'admin'
-            ? canAdminister
-            : true,
-  );
-  const view = tabs.some(([id]) => id === mode) ? mode : canAdminister ? 'admin' : canManageAccount ? 'account' : 'login';
-
-  // Access administrators see every account, including deactivated ones, so they can reactivate them.
-  useEffect(() => {
-    if (!open || view !== 'admin') return;
-    let active = true;
-    api
-      .getClinicians()
-      .then((res) => {
-        if (active) setManaged(res.clinicians);
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load clinicians.');
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, view]);
-
-  const handleResetPassword = async (c: Clinician) => {
-    setBusyId(c.id);
-    setError(null);
-    setTempPassword(null);
-    try {
-      const { temporaryPassword } = await api.resetClinicianPassword(c.id);
-      setTempPassword({ name: c.fullName, password: temporaryPassword });
-      pushToast({
-        title: `Password reset for ${c.fullName}`,
-        description: 'Their sessions were ended. Share the temporary password securely.',
-        variant: 'info',
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Password reset failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleToggleActive = async (c: Clinician) => {
-    setBusyId(c.id);
-    setError(null);
-    try {
-      const { clinician } = await (c.disabledAt ? api.reactivateClinician(c.id) : api.deactivateClinician(c.id));
-      setManaged((prev) => prev.map((x) => (x.id === clinician.id ? clinician : x)));
-      pushToast({
-        title: `${clinician.fullName} ${clinician.disabledAt ? 'deactivated' : 'reactivated'}`,
-        description: clinician.disabledAt
-          ? 'They can no longer sign in and their sessions were ended.'
-          : 'They can sign in again.',
-        variant: 'info',
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update this account.');
-    } finally {
-      setBusyId(null);
-    }
-  };
+    [['account', 'My Account'], ['switch', 'Switch MDT Specialist'], ['login', 'Password Sign-In'], ['register', 'Register Clinician']] as const
+  ).filter(([id]) => restricted ? id === 'account' : id === 'account' ? canManageAccount
+    : id === 'switch' ? demoMode : id === 'register' ? registrationOpen : true);
+  const view = tabs.some(([id]) => id === mode) ? mode : canManageAccount ? 'account' : 'login';
 
   return (
     <SpringModal open={open} onClose={onClose} labelledBy="auth-modal-title" maxWidthClass="max-w-xl">
@@ -354,91 +267,9 @@ export function ClinicianAuthModal({
             </div>
           )}
 
-          {view === 'admin' && (
-            <div className="space-y-3">
-              {tempPassword && (
-                <div role="status" className="p-3 rounded-md bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300 space-y-1">
-                  <p>
-                    Temporary password for {tempPassword.name}:{' '}
-                    <span className="font-mono font-semibold select-all">{tempPassword.password}</span>
-                  </p>
-                  <p>Shown once. Share it securely; they should change it after signing in.</p>
-                </div>
-              )}
-              {editing && (
-                <form onSubmit={saveAccess} className="rounded-lg bg-panel border border-hairline p-5 space-y-4">
-                  <h3 className="font-display text-sm font-semibold text-ink">{editing.fullName}</h3>
-                  <div>
-                    <label htmlFor="verified-specialty" className={FORM_LABEL}>Verified Specialty</label>
-                    <select id="verified-specialty" className={FORM_CONTROL} value={editing.specialty}
-                      onChange={(event) => setEditing({ ...editing, specialty: event.target.value as SpecialtyRole, isChair: false })}>
-                      {SPECIALTIES.map((specialty) => <option key={specialty}>{specialty}</option>)}
-                    </select>
-                  </div>
-                  <label className={FORM_LABEL}><input type="checkbox" checked={editing.accessApproved}
-                    onChange={(event) => setEditing({ ...editing, accessApproved: event.target.checked, isChair: false })} /> Approve clinical access</label>
-                  {editing.accessApproved && (
-                    <fieldset>
-                      <legend className={FORM_LABEL}>Organ Boards</legend>
-                      {(['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'] as OrganBoard[]).map((board) => (
-                        <label key={board} className={FORM_LABEL}>
-                          <input type="checkbox" checked={editing.boards.includes(board)} onChange={(event) => setEditing({
-                            ...editing, boards: event.target.checked ? [...editing.boards, board] : editing.boards.filter((item) => item !== board),
-                          })} /> {board}
-                        </label>
-                      ))}
-                      {editing.specialty !== 'MDT Coordinator' && <label className={FORM_LABEL}><input type="checkbox" checked={editing.isChair}
-                        onChange={(event) => setEditing({ ...editing, isChair: event.target.checked })} /> Eligible to chair a meeting</label>}
-                    </fieldset>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    <motion.button type="submit" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busyId === editing.id}>Save Access</motion.button>
-                    <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} onClick={() => setEditing(null)}>Cancel</motion.button>
-                  </div>
-                </form>
-              )}
-              <ul className="max-h-72 overflow-y-auto divide-y divide-hairline">
-                {managed.map((c) => (
-                  <li key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-ink truncate">{c.fullName}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {c.specialty} · <span className="font-mono">{c.email}</span> · {c.accessApproved ? c.boards.join(', ') : 'Pending access'}
-                        {c.disabledAt && (
-                          <span className="text-rose-700 dark:text-rose-400 font-semibold"> · Deactivated</span>
-                        )}
-                      </p>
-                    </div>
-                    <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON}
-                      onClick={() => setEditing(c)}>Edit Access<span className="sr-only">{` for ${c.fullName}`}</span></motion.button>
-                    {c.id !== activeClinician?.id && !c.isAccessAdmin && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={busyId === c.id}
-                          onClick={() => handleResetPassword(c)}
-                          className="inline-flex items-center px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap disabled:opacity-50"
-                        >
-                          Reset Password
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === c.id}
-                          onClick={() => handleToggleActive(c)}
-                          className="inline-flex items-center px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap disabled:opacity-50"
-                        >
-                          {c.disabledAt ? 'Reactivate' : 'Deactivate'}
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
           {view === 'account' && activeClinician && (
             <div className="space-y-4">
+              {restricted && <p className="text-xs text-ink-muted">Replace your temporary password, then sign in with your new password.</p>}
               <div>
                 <p className="text-xs font-semibold text-ink">{activeClinician.fullName}</p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">

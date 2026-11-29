@@ -6,7 +6,7 @@ export type CommandCategory = 'Patient Cases' | 'Tumour Board Sessions' | 'Works
 export type CommandActionPayload =
   | { type: 'open-case'; caseId: string }
   | { type: 'open-meeting'; meetingId: string }
-  | { type: 'navigate-section'; section: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' }
+  | { type: 'navigate-section'; section: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians' }
   | { type: 'filter-board'; board: OrganBoard | 'All' }
   | { type: 'new-case' }
   | { type: 'toggle-theme' }
@@ -59,11 +59,12 @@ export function buildCommandItems(
     });
   }
 
-  const workspaces: { id: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit'; title: string; subtitle: string; keywords: string }[] = [
+  const workspaces: { id: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians'; title: string; subtitle: string; keywords: string }[] = [
     { id: 'registry', title: 'Case Registry', subtitle: 'Multi-organ oncology patient queue & filters', keywords: 'registry cases dashboard patients home' },
     { id: 'analytics', title: 'Clinical Analytics', subtitle: 'MDT throughput, organ board diagnosis trends & turnaround SLA', keywords: 'analytics charts recharts metrics throughput sla trends' },
     { id: 'meetings', title: 'Board Schedule', subtitle: 'Schedule & manage multidisciplinary tumour board sessions', keywords: 'schedule calendar meetings agenda' },
     { id: 'live-board', title: 'Live Board Room', subtitle: 'Real-time synchronized DICOM, voting & consensus sign-off', keywords: 'live room conference voting dicom sync' },
+    { id: 'clinicians', title: 'Clinicians', subtitle: 'Create clinicians and manage board access', keywords: 'user accounts staff specialties approvals' },
     { id: 'audit', title: 'Audit & Database', subtitle: 'Append-only clinical audit trail & Hostinger MySQL readiness', keywords: 'audit database mysql sqlite logs governance' },
   ];
 

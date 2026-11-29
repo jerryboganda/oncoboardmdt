@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -27,6 +29,48 @@ class UnifiedDatabase {
   private mysqlPool: mysql.Pool | null = null;
   private sqliteDb: Database.Database | null = null;
 
+  private readonly transactionContext = new AsyncLocalStorage<mysql.PoolConnection | true>();
+  private sqliteWrites = Promise.resolve();
+
+  public async transaction<T>(run: () => Promise<T>): Promise<T> {
+    if (this.mysqlPool) {
+      const connection = await this.mysqlPool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const result = await this.transactionContext.run(connection, run);
+        await connection.commit();
+        return result;
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
+      }
+    }
+
+    const previous = this.sqliteWrites;
+    let release!: () => void;
+    this.sqliteWrites = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      this.sqliteDb!.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await this.transactionContext.run(true, run);
+        this.sqliteDb!.exec('COMMIT');
+        return result;
+      } catch (error) {
+        this.sqliteDb!.exec('ROLLBACK');
+        throw error;
+      }
+    } finally {
+      release();
+    }
+  }
+
+  public forUpdate(): string {
+    return this.engine === 'mysql' ? ' FOR UPDATE' : '';
+  }
+
   public async init(): Promise<void> {
     const dbHost = process.env.DB_HOST?.trim();
     const dbUser = process.env.DB_USER?.trim();
@@ -52,7 +96,8 @@ class UnifiedDatabase {
       if (!fs.existsSync(dataDir)) {
         fs.mkdirSync(dataDir, { recursive: true });
       }
-      const dbPath = path.join(dataDir, 'oncoboard.sqlite');
+      const dbPath = process.env.NODE_ENV !== 'production' && process.env.LOCAL_SQLITE_PATH
+        ? path.resolve(process.env.LOCAL_SQLITE_PATH) : path.join(dataDir, 'oncoboard.sqlite');
       this.sqliteDb = new Database(dbPath);
       this.sqliteDb.pragma('journal_mode = WAL');
       this.engine = 'sqlite';
@@ -66,10 +111,12 @@ class UnifiedDatabase {
 
   public async query<T = Record<string, unknown>>(sql: string, params: SqlParams = []): Promise<T[]> {
     if (this.engine === 'mysql' && this.mysqlPool) {
-      const [rows] = await this.mysqlPool.execute(sql, params);
+      const context = this.transactionContext.getStore();
+      const [rows] = await (context && context !== true ? context : this.mysqlPool).execute(sql, params);
       return rows as T[];
     }
     if (!this.sqliteDb) throw new Error('Database not initialized');
+    if (!this.transactionContext.getStore()) await this.sqliteWrites;
     return this.sqliteDb.prepare(sql).all(...params) as T[];
   }
 
@@ -83,10 +130,12 @@ class UnifiedDatabase {
 
   public async execute(sql: string, params: SqlParams = []): Promise<void> {
     if (this.engine === 'mysql' && this.mysqlPool) {
-      await this.mysqlPool.execute(sql, params);
+      const context = this.transactionContext.getStore();
+      await (context && context !== true ? context : this.mysqlPool).execute(sql, params);
       return;
     }
     if (!this.sqliteDb) throw new Error('Database not initialized');
+    if (!this.transactionContext.getStore()) await this.sqliteWrites;
     this.sqliteDb.prepare(sql).run(...params);
   }
 
@@ -172,6 +221,18 @@ class UnifiedDatabase {
         created_at VARCHAR(40) NOT NULL,
         UNIQUE (case_id, clinician_id)
       )`,
+      `CREATE TABLE IF NOT EXISTS meeting_case_votes (
+        id VARCHAR(64) PRIMARY KEY,
+        case_id VARCHAR(64) NOT NULL,
+        meeting_id VARCHAR(64) NOT NULL,
+        clinician_id VARCHAR(64) NOT NULL,
+        clinician_name VARCHAR(160) NOT NULL,
+        specialty VARCHAR(80) NOT NULL,
+        option_label VARCHAR(160) NOT NULL,
+        rationale TEXT NOT NULL,
+        created_at VARCHAR(40) NOT NULL,
+        UNIQUE (case_id, meeting_id, clinician_id)
+      )`,
       `CREATE TABLE IF NOT EXISTS case_messages (
         id VARCHAR(64) PRIMARY KEY,
         room_id VARCHAR(96) NOT NULL,
@@ -222,6 +283,14 @@ class UnifiedDatabase {
         data ${this.engine === 'mysql' ? 'LONGBLOB' : 'BLOB'} NOT NULL
       )`,
       'CREATE INDEX idx_dicom_case ON dicom_files (case_id)',
+      'ALTER TABLE clinicians ADD COLUMN access_json TEXT NULL',
+      'ALTER TABLE patient_cases ADD COLUMN referrals_json TEXT NULL',
+      `ALTER TABLE patient_cases ADD COLUMN signoff_json ${this.engine === 'mysql' ? 'LONGTEXT' : 'TEXT'} NULL`,
+      `ALTER TABLE patient_cases ADD COLUMN contributions_json ${this.engine === 'mysql' ? 'LONGTEXT' : 'TEXT'} NULL`,
+      `ALTER TABLE patient_cases ADD COLUMN draft_json ${this.engine === 'mysql' ? 'LONGTEXT' : 'TEXT'} NULL`,
+      'ALTER TABLE mdt_meetings ADD COLUMN assignments_json TEXT NULL',
+      'ALTER TABLE mdt_meetings ADD COLUMN revision INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE imaging_annotations ADD COLUMN author_id VARCHAR(64) NULL',
       'ALTER TABLE clinicians ADD COLUMN disabled_at VARCHAR(40) NULL',
       'ALTER TABLE dicom_files ADD COLUMN series_uid VARCHAR(128) NULL',
       'ALTER TABLE dicom_files ADD COLUMN series_label VARCHAR(160) NULL',
@@ -326,7 +395,7 @@ class UnifiedDatabase {
       );
     }
 
-    const casesSeed: PatientCase[] = [
+    const casesSeed: Omit<PatientCase, 'referredBoards' | 'contributions' | 'consensusDraft' | 'sectionRevisions'>[] = [
       {
         id: 'case-thor-01',
         mrn: 'ONC-2026-4102',
@@ -960,7 +1029,7 @@ class UnifiedDatabase {
       );
     }
 
-    const meetingsSeed: MdtMeeting[] = [
+    const meetingsSeed: Omit<MdtMeeting, 'participatingBoards' | 'revision'>[] = [
       {
         id: 'mtg-live-01',
         title: 'Weekly Multi-Organ Oncology Tumour Board',
@@ -1249,7 +1318,7 @@ class UnifiedDatabase {
         meetings: await count('mdt_meetings'),
         annotations: await count('imaging_annotations'),
         messages: await count('case_messages'),
-        votes: await count('consensus_votes'),
+        votes: await count('consensus_votes') + await count('meeting_case_votes'),
         auditLogs: await count('audit_logs'),
       },
     };
@@ -1262,20 +1331,36 @@ export const db = new UnifiedDatabase();
 export const SEED_DEMO_PASSWORD = 'OncoBoard#2026';
 
 export function mapClinicianRow(row: Record<string, unknown>): Clinician {
+  const access = JSON.parse(String(row.access_json || '{}'));
+  const localDemo = process.env.NODE_ENV !== 'production' && /^clin-(med-01|rad-02|surg-03|radonc-04|path-05|coord-06)$/.test(String(row.id));
   return {
     id: String(row.id),
+    accessApproved: access.approved ?? localDemo,
+    isAccessAdmin: row.id === (process.env.ACCESS_ADMIN_ID?.trim() || (localDemo ? 'clin-med-01' : undefined))
+      || (access.owner === true && row.email === process.env.ACCESS_OWNER_EMAIL?.trim().toLowerCase()),
+    boards: access.boards ?? (localDemo ? ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'] : []),
     fullName: String(row.full_name),
     email: String(row.email),
     specialty: String(row.specialty) as Clinician['specialty'],
     title: String(row.title),
     institution: String(row.institution),
-    isChair: Boolean(row.is_chair),
+    isChair: access.chair ?? (localDemo && Boolean(row.is_chair)),
     disabledAt: row.disabled_at ? String(row.disabled_at) : null,
     createdAt: String(row.created_at),
   };
 }
 
+function caseSectionRevision(...values: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+}
+
 export function mapCaseRow(row: Record<string, unknown>): PatientCase {
+  const consensus: ConsensusPlan | null = row.consensus_json ? JSON.parse(String(row.consensus_json)) : null;
+  if (consensus && row.signoff_json) {
+    const { signedOffById, meetingId, quorumVotes } = JSON.parse(String(row.signoff_json));
+    Object.assign(consensus, { signedOffById, meetingId, quorumVotes });
+  }
+  if (consensus) delete consensus.reportText;
   return {
     id: String(row.id),
     mrn: String(row.mrn),
@@ -1293,6 +1378,15 @@ export function mapCaseRow(row: Record<string, unknown>): PatientCase {
     urgency: String(row.urgency) as PatientCase['urgency'],
     status: String(row.status) as PatientCase['status'],
     leadClinicianId: String(row.lead_clinician_id),
+    sectionRevisions: {
+      intake: caseSectionRevision(row.urgency, row.lead_clinician_id, row.referrals_json),
+      lead: caseSectionRevision(row.tnm_t, row.tnm_n, row.tnm_m, row.stage_group, row.clinical_summary),
+      treatment: caseSectionRevision(row.ecog, row.treatment_history_json),
+      lab: caseSectionRevision(row.pathology_json, row.genomics_json),
+    },
+    referredBoards: JSON.parse(String(row.referrals_json || '[]')),
+    contributions: JSON.parse(String(row.contributions_json || '{}')),
+    consensusDraft: row.draft_json ? JSON.parse(String(row.draft_json)) : null,
     clinicalSummary: String(row.clinical_summary),
     treatmentHistory: JSON.parse(String(row.treatment_history_json || '[]')),
     labs: JSON.parse(String(row.labs_json || '[]')),
@@ -1300,7 +1394,7 @@ export function mapCaseRow(row: Record<string, unknown>): PatientCase {
     genomics: JSON.parse(String(row.genomics_json || '{}')),
     dicomPreset: String(row.dicom_preset) as PatientCase['dicomPreset'],
     baselineSumMm: Number(row.baseline_sum_mm ?? 0),
-    consensus: row.consensus_json ? (JSON.parse(String(row.consensus_json)) as ConsensusPlan) : null,
+    consensus,
     archivedAt: row.archived_at ? String(row.archived_at) : null,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -1321,6 +1415,7 @@ export function mapAnnotationRow(row: Record<string, unknown>): ImagingAnnotatio
     y2: Number(row.y2),
     lengthMm: Number(row.length_mm),
     meanHu: row.mean_hu !== null && row.mean_hu !== undefined ? Number(row.mean_hu) : null,
+    authorId: row.author_id ? String(row.author_id) : undefined,
     authorName: String(row.author_name),
     authorSpecialty: String(row.author_specialty) as ImagingAnnotation['authorSpecialty'],
     createdAt: String(row.created_at),
@@ -1335,6 +1430,9 @@ export function mapMeetingRow(row: Record<string, unknown>): MdtMeeting {
     scheduledStart: String(row.scheduled_start),
     durationMinutes: Number(row.duration_minutes),
     chairName: String(row.chair_name),
+    participatingBoards: row.organ_board === 'Multi-Organ' ? [] : [row.organ_board],
+    ...JSON.parse(String(row.assignments_json || '{}')),
+    revision: Number(row.revision ?? 0),
     roomStatus: String(row.room_status) as MdtMeeting['roomStatus'],
     agenda: JSON.parse(String(row.agenda_json || '[]')) as AgendaItem[],
     activeCaseId: row.active_case_id ? String(row.active_case_id) : null,

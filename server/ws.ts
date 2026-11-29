@@ -1,12 +1,14 @@
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { getSession } from './auth';
-import type { PresenceMember, PresenterSyncState } from '../src/types';
+import { canReadRoom, canReadRoomCase, isRadiologist, loadMeeting, visibleMeeting } from './access';
+import type { Clinician, MdtMeeting, PresenceMember, PresenterSyncState } from '../src/types';
 
 interface ClientMeta {
   ws: WebSocket;
   roomId: string;
   member: PresenceMember;
+  token: string;
 }
 
 // Cloudflare drops idle WebSockets after ~100 s, so ping well inside that window.
@@ -23,6 +25,7 @@ class RealtimeBoardHub {
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 
     const heartbeat = setInterval(() => {
+      this.recheckAccess();
       for (const ws of this.wss?.clients ?? []) {
         if (!this.alive.has(ws)) {
           ws.terminate();
@@ -49,14 +52,15 @@ class RealtimeBoardHub {
         console.error('[ws] Session lookup failed:', err);
       }
 
-      if (!session || socket.destroyed) {
+      if (socket.destroyed) return;
+      if (!session || !await canReadRoom(session.clinician, roomId).catch(() => false)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
       }
 
       this.wss?.handleUpgrade(req, socket, head, (ws) => {
-        this.registerClient(ws, roomId, {
+        void this.registerClient(ws, roomId, session!.token, session!.clinician, {
           clinicianId: session!.clinician.id,
           fullName: session!.clinician.fullName,
           specialty: session!.clinician.specialty,
@@ -66,8 +70,8 @@ class RealtimeBoardHub {
     });
   }
 
-  private registerClient(ws: WebSocket, roomId: string, member: PresenceMember): void {
-    const client: ClientMeta = { ws, roomId, member };
+  private async registerClient(ws: WebSocket, roomId: string, token: string, actor: Clinician, member: PresenceMember): Promise<void> {
+    const client: ClientMeta = { ws, roomId, token, member };
     this.alive.add(ws);
     ws.on('pong', () => this.alive.add(ws));
     // Without a listener an 'error' event (e.g. an oversized frame) is an uncaught exception that kills the process.
@@ -80,38 +84,8 @@ class RealtimeBoardHub {
     }
     this.rooms.get(roomId)!.add(client);
 
-    // Send initial room state (presence + active presenter sync if any)
-    this.send(ws, {
-      type: 'room:init',
-      roomId,
-      presence: this.getPresenceList(roomId),
-      presenterSync: this.presenterState.get(roomId) ?? null,
-    });
-
-    this.broadcastPresence(roomId);
-
     ws.on('message', (raw) => {
-      try {
-        const msg = JSON.parse(raw.toString()) as {
-          type?: string;
-          payload?: Record<string, unknown>;
-        };
-        if (msg.type === 'presenter:sync' && msg.payload) {
-          const sync: PresenterSyncState = {
-            meetingId: String(msg.payload.meetingId ?? roomId),
-            caseId: String(msg.payload.caseId ?? ''),
-            sliceIndex: Number(msg.payload.sliceIndex ?? 0),
-            windowCenter: Number(msg.payload.windowCenter ?? 40),
-            windowWidth: Number(msg.payload.windowWidth ?? 400),
-            presenterName: member.fullName,
-            updatedAt: new Date().toISOString(),
-          };
-          this.presenterState.set(roomId, sync);
-          this.broadcast(roomId, { type: 'presenter:sync', payload: sync });
-        }
-      } catch {
-        // Ignore malformed frames
-      }
+      void this.receive(client, raw.toString()).catch(() => undefined);
     });
 
     ws.on('close', () => {
@@ -125,6 +99,63 @@ class RealtimeBoardHub {
         }
       }
     });
+
+    try {
+      const current = this.presenterState.get(roomId);
+      const presenterSync = current && await canReadRoomCase(actor, roomId, current.caseId) ? current : null;
+      if (!await this.authorized(client)) return;
+      this.send(ws, { type: 'room:init', roomId, presence: this.getPresenceList(roomId), presenterSync });
+      this.broadcastPresence(roomId);
+    } catch {
+      ws.close(1011);
+    }
+  }
+
+  private async receive(client: ClientMeta, raw: string): Promise<void> {
+    const message = JSON.parse(raw);
+    if (message.type !== 'presenter:sync' || !message.payload || !client.roomId.startsWith('meeting:')) return;
+    const actor = await this.authorized(client);
+    if (!actor || !isRadiologist(actor)) return;
+    const meeting = await loadMeeting(client.roomId.slice(8));
+    const { caseId, sliceIndex, windowCenter, windowWidth } = message.payload;
+    if (!meeting || meeting.archivedAt || meeting.roomStatus !== 'Live'
+      || meeting.activeCaseId !== caseId || !meeting.agenda.some((item) => item.caseId === caseId && item.presenterId === actor.id)
+      || !await canReadRoomCase(actor, client.roomId, caseId)
+      || !Number.isInteger(sliceIndex) || sliceIndex < 0 || !Number.isFinite(windowCenter)
+      || !Number.isFinite(windowWidth) || windowWidth <= 0) return;
+    const sync: PresenterSyncState = { meetingId: meeting.id, caseId, sliceIndex, windowCenter, windowWidth,
+      presenterName: actor.fullName, updatedAt: new Date().toISOString() };
+    this.presenterState.set(client.roomId, sync);
+    await this.broadcast(client.roomId, { type: 'presenter:sync', payload: sync });
+  }
+
+  private async authorized(client: ClientMeta): Promise<Clinician | null> {
+    const session = await getSession(client.token);
+    if (session && await canReadRoom(session.clinician, client.roomId)) return session.clinician;
+    client.ws.close(session ? 4403 : 4401);
+    return null;
+  }
+
+  public disconnectClinician(id: string): void {
+    for (const clients of this.rooms.values()) {
+      for (const client of clients) {
+        if (client.member.clinicianId === id) client.ws.close(4401);
+      }
+    }
+  }
+
+  public recheckAccess(invalidateWorkspace = false): void {
+    for (const clients of this.rooms.values()) {
+      for (const client of clients) {
+        void this.authorized(client).then((actor) => {
+          if (actor && invalidateWorkspace) client.ws.close(4403);
+        }).catch(() => client.ws.close(1011));
+      }
+    }
+  }
+
+  public clearPresenter(roomId: string): void {
+    this.presenterState.delete(roomId);
   }
 
   private getPresenceList(roomId: string): PresenceMember[] {
@@ -138,22 +169,33 @@ class RealtimeBoardHub {
   }
 
   private broadcastPresence(roomId: string): void {
-    this.broadcast(roomId, {
+    void this.broadcast(roomId, {
       type: 'presence:update',
       roomId,
       presence: this.getPresenceList(roomId),
     });
   }
 
-  public broadcast(roomId: string, event: Record<string, unknown>): void {
-    const set = this.rooms.get(roomId);
-    if (!set) return;
-    const serialized = JSON.stringify(event);
-    for (const client of set) {
-      if (client.ws.readyState === WebSocket.OPEN) {
-        client.ws.send(serialized);
+  public async broadcast(roomId: string, event: Record<string, unknown>): Promise<void> {
+    const clients = this.rooms.get(roomId);
+    if (!clients) return;
+    await Promise.all([...clients].map(async (client) => {
+      try {
+        const actor = await this.authorized(client);
+        if (!actor) return;
+        const payload = event.payload as { caseId?: string | null } | undefined;
+        if (event.type === 'meeting:updated') {
+          const meeting = event.payload as MdtMeeting;
+          this.send(client.ws, { ...event, payload: await visibleMeeting(actor, meeting) });
+          return;
+        }
+        if (payload && 'caseId' in payload && !await canReadRoomCase(actor, roomId, payload.caseId ?? null)) return;
+        if (event.type === 'presenter:sync' && this.presenterState.get(roomId) !== payload) return;
+        this.send(client.ws, event);
+      } catch {
+        client.ws.close(1011);
       }
-    }
+    }));
   }
 
   private send(ws: WebSocket, event: Record<string, unknown>): void {

@@ -4,6 +4,8 @@ import { ArchiveRestore, ArrowRight, Calendar, ChevronRight, Radio, Search } fro
 import { filterPatientCases } from '../lib/clinicalRules';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
+import { managesBoard } from '../lib/access';
+import type { Clinician } from '../types';
 import type { CaseStatus, CaseUrgency, MdtMeeting, OrganBoard, PatientCase } from '../types';
 import { AnimatedNumber, SlidingHighlight } from './MotionPrimitives';
 import { useToast } from './ToastProvider';
@@ -17,7 +19,8 @@ interface DashboardViewProps {
   onSelectOrgan: (board: OrganBoard | 'All') => void;
   onOpenCase: (caseId: string) => void;
   onEnterLiveMeeting: (meetingId: string) => void;
-  onOpenNewCase: () => void;
+  onOpenNewCase?: () => void;
+  clinician: Clinician | null;
   loading: boolean;
 }
 
@@ -57,6 +60,7 @@ export function DashboardView({
   onOpenCase,
   onEnterLiveMeeting,
   onOpenNewCase,
+  clinician,
   loading,
 }: DashboardViewProps) {
   const [search, setSearch] = useState('');
@@ -67,16 +71,22 @@ export function DashboardView({
   const { pushToast } = useToast();
   const showArchived = statusFilter === 'Archived';
 
-  const filteredCases = useMemo(
-    () =>
-      filterPatientCases(showArchived ? archivedCases : cases, {
-        search,
-        organBoard: selectedOrgan,
-        urgency: urgencyFilter,
-        status: showArchived ? 'All' : statusFilter,
-      }),
-    [cases, archivedCases, showArchived, search, selectedOrgan, urgencyFilter, statusFilter],
-  );
+  const filteredCases = useMemo(() => {
+    const filtered = filterPatientCases(showArchived ? archivedCases : cases, {
+      search, organBoard: selectedOrgan, urgency: urgencyFilter, status: showArchived ? 'All' : statusFilter,
+    });
+    if (!clinician || showArchived) return filtered;
+    const score = (item: PatientCase) => {
+      if (item.consensus) return 0;
+      if (item.leadClinicianId === clinician.id) return 4;
+      if (clinician.specialty === 'MDT Coordinator') return item.status === 'Intake' ? 4 : 2;
+      if (clinician.specialty === 'Molecular Pathology' && (!item.pathology.ihcMarkers.length || !item.genomics.mutations.length)) return 3;
+      if (clinician.specialty === 'Diagnostic Radiology' && meetings.some((meeting) => meeting.agenda.some((entry) =>
+        entry.caseId === item.id && entry.presenterId === clinician.id && !entry.completed))) return 3;
+      return item.contributions[clinician.specialty] ? 1 : 2;
+    };
+    return [...filtered].sort((a, b) => score(b) - score(a));
+  }, [cases, archivedCases, showArchived, search, selectedOrgan, urgencyFilter, statusFilter, clinician, meetings]);
 
   const handleRestore = async (c: PatientCase) => {
     setRestoringId(c.id);
@@ -401,7 +411,7 @@ export function DashboardView({
                       </button>
                       <button
                         type="button"
-                        onClick={onOpenNewCase}
+                        hidden={!onOpenNewCase} onClick={onOpenNewCase}
                         className="px-3.5 py-2 rounded-md bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors"
                       >
                         New Patient Case
@@ -487,13 +497,13 @@ export function DashboardView({
                             type="button"
                             whileTap={{ scale: 0.96 }}
                             disabled={restoringId === c.id}
-                            onClick={() => handleRestore(c)}
+                            hidden={!clinician || !managesBoard(clinician, c.organBoard)} onClick={() => handleRestore(c)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap disabled:opacity-50"
                           >
                             <ArchiveRestore className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                             <span>{restoringId === c.id ? 'Restoring...' : 'Restore Case'}</span>
                           </motion.button>
-                        ) : (
+                        ) : null}
                           <motion.button
                             type="button"
                             whileTap={{ scale: 0.96 }}
@@ -506,7 +516,6 @@ export function DashboardView({
                               aria-hidden="true"
                             />
                           </motion.button>
-                        )}
                       </td>
                     </motion.tr>
                   );

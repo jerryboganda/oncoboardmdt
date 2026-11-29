@@ -100,6 +100,19 @@ export const api = {
 
   logout: () => requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
+  getSession: () => requestJson<{ clinician: Clinician }>('/api/auth/me'),
+
+  updateAccess: (id: string, payload: { specialty: SpecialtyRole; approved: boolean; chair: boolean; boards: OrganBoard[] }) =>
+    requestJson<{ clinician: Clinician }>(`/api/auth/clinicians/${encodeURIComponent(id)}/access`, {
+      method: 'PATCH', body: JSON.stringify(payload),
+    }),
+
+  exportAnalytics: (board: OrganBoard | 'All', timeframe: import('../lib/clinicalAnalytics').AnalyticsTimeframe) =>
+    requestJson<{ text: string }>('/api/analytics/export', { method: 'POST', body: JSON.stringify({ board, timeframe }) }),
+
+  exportCaseReport: (id: string) =>
+    requestJson<{ text: string }>(`/api/cases/${encodeURIComponent(id)}/export`, { method: 'POST' }),
+
   resetClinicianPassword: (id: string) =>
     requestJson<{ temporaryPassword: string }>(
       `/api/auth/clinicians/${encodeURIComponent(id)}/reset-password`,
@@ -144,6 +157,7 @@ export const api = {
     }>(`/api/cases/${encodeURIComponent(id)}`),
 
   createCase: (payload: {
+    leadClinicianId: string;
     mrn: string;
     patientInitials: string;
     age: number;
@@ -168,6 +182,11 @@ export const api = {
   updateCase: (
     id: string,
     payload: Partial<{
+      revision: string | null;
+      leadClinicianId: string;
+      referredBoards: OrganBoard[];
+      contribution: { findings: string; recommendation: string };
+      treatmentHistory: PatientCase['treatmentHistory'];
       tnmT: string;
       tnmN: string;
       tnmM: string;
@@ -260,7 +279,10 @@ export const api = {
     organBoard: OrganBoard | 'Multi-Organ';
     scheduledStart: string;
     durationMinutes: number;
-    caseIds: string[];
+    participatingBoards: OrganBoard[];
+    chairId: string;
+    deputyId?: string;
+    agenda: { caseId: string; presenterId: string; allocatedMinutes: number }[];
   }) =>
     requestJson<{ meeting: MdtMeeting }>('/api/meetings', {
       method: 'POST',
@@ -270,15 +292,23 @@ export const api = {
   updateMeeting: (
     meetingId: string,
     payload: Partial<{
+      revision: number;
+      chairId: string;
+      deputyId: string;
+      participatingBoards: OrganBoard[];
+      handover: boolean;
       roomStatus: MdtMeeting['roomStatus'];
       activeCaseId: string | null;
-      agenda: MdtMeeting['agenda'];
+      agenda: Pick<MdtMeeting['agenda'][number], 'caseId' | 'presenterId' | 'allocatedMinutes'>[];
     }>,
   ) =>
     requestJson<{ meeting: MdtMeeting }>(`/api/meetings/${encodeURIComponent(meetingId)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  getMeetingVotes: (caseId: string, meetingId: string) =>
+    requestJson<{ votes: ConsensusVote[] }>(`/api/cases/${encodeURIComponent(caseId)}/votes?meetingId=${encodeURIComponent(meetingId)}`),
 
   castVote: (
     caseId: string,
@@ -289,9 +319,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  signConsensus: (
+  saveConsensusDraft: (
     caseId: string,
     payload: {
+      revision: string | null;
       primaryRecommendation: string;
       stagingConfirmed: string;
       clinicalRationale: string;
@@ -301,12 +332,17 @@ export const api = {
     },
   ) =>
     requestJson<{ patientCase: PatientCase }>(
-      `/api/cases/${encodeURIComponent(caseId)}/consensus`,
+      `/api/cases/${encodeURIComponent(caseId)}/consensus-draft`,
       {
-        method: 'POST',
+        method: 'PUT',
         body: JSON.stringify(payload),
       },
     ),
+
+  signConsensus: (caseId: string, meetingId: string, revision: string) =>
+    requestJson<{ patientCase: PatientCase }>(`/api/cases/${encodeURIComponent(caseId)}/consensus`, {
+      method: 'POST', body: JSON.stringify({ meetingId, revision }),
+    }),
 
   getMessages: (roomId: string) =>
     requestJson<{ messages: CaseMessage[] }>(`/api/messages?roomId=${encodeURIComponent(roomId)}`),

@@ -218,11 +218,12 @@ export function buildMdtThroughputSeries(
   meetings: MdtMeeting[],
   organFilter: OrganBoard | 'All',
   timeframe: AnalyticsTimeframe,
+  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
 ): ThroughputPoint[] {
   const months = buildCombinedMonthlySeries(cases, meetings, timeframe);
 
   return months.map((m) => {
-    const boards = organFilter === 'All' ? ALL_ORGAN_BOARDS : [organFilter];
+    const boards = organFilter === 'All' ? permittedBoards : permittedBoards.filter((board) => board === organFilter);
     const casesReviewed = boards.reduce((sum, b) => sum + m.diagnosesByBoard[b], 0);
     const consensusReached = boards.reduce((sum, b) => sum + m.consensusByBoard[b], 0);
     const boardMeetings = boards.reduce((sum, b) => sum + m.meetingsByBoard[b], 0);
@@ -245,15 +246,17 @@ export function buildDiagnosisTrendsByOrgan(
   cases: PatientCase[],
   meetings: MdtMeeting[],
   timeframe: AnalyticsTimeframe,
+  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
 ): DiagnosisTrendPoint[] {
   const months = buildCombinedMonthlySeries(cases, meetings, timeframe);
 
   return months.map((m) => {
-    const Thoracic = m.diagnosesByBoard.Thoracic;
-    const Neuro = m.diagnosesByBoard.Neuro;
-    const Breast = m.diagnosesByBoard.Breast;
-    const GI = m.diagnosesByBoard.GI;
-    const Heme = m.diagnosesByBoard.Heme;
+    const count = (board: OrganBoard) => permittedBoards.includes(board) ? m.diagnosesByBoard[board] : 0;
+    const Thoracic = count('Thoracic');
+    const Neuro = count('Neuro');
+    const Breast = count('Breast');
+    const GI = count('GI');
+    const Heme = count('Heme');
     return {
       period: m.period,
       monthKey: m.monthKey,
@@ -272,10 +275,11 @@ export function buildProcessingTimeMetrics(
   meetings: MdtMeeting[],
   timeframe: AnalyticsTimeframe,
   referenceNowIso = '2026-11-20T18:00:00.000Z',
+  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
 ): ProcessingTimeBoardMetric[] {
   const months = buildCombinedMonthlySeries(cases, meetings, timeframe);
 
-  return ALL_ORGAN_BOARDS.map((board) => {
+  return permittedBoards.map((board) => {
     const liveBoardCases = cases.filter((c) => c.organBoard === board);
     const totalCohortCases = months.reduce((sum, m) => sum + m.diagnosesByBoard[board], 0);
     const consensusCount = months.reduce((sum, m) => sum + m.consensusByBoard[board], 0);
@@ -321,9 +325,10 @@ export function computeAnalyticsKpis(
   organFilter: OrganBoard | 'All',
   timeframe: AnalyticsTimeframe,
   referenceNowIso = '2026-11-20T18:00:00.000Z',
+  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
 ): ClinicalAnalyticsKpis {
-  const throughput = buildMdtThroughputSeries(cases, meetings, organFilter, timeframe);
-  const processingAll = buildProcessingTimeMetrics(cases, meetings, timeframe, referenceNowIso);
+  const throughput = buildMdtThroughputSeries(cases, meetings, organFilter, timeframe, permittedBoards);
+  const processingAll = buildProcessingTimeMetrics(cases, meetings, timeframe, referenceNowIso, permittedBoards);
   const scopedProcessing =
     organFilter === 'All'
       ? processingAll

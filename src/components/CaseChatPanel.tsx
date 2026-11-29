@@ -9,6 +9,7 @@ interface CaseChatPanelProps {
   caseId: string | null;
   tokenVersion: string | null;
   title?: string;
+  readOnly?: boolean;
 }
 
 const MESSAGE_TAGS: MessageTag[] = [
@@ -35,6 +36,7 @@ function tagColor(tag: MessageTag): string {
 }
 
 export function CaseChatPanel({
+  readOnly,
   roomId,
   caseId,
   tokenVersion,
@@ -161,7 +163,7 @@ export function CaseChatPanel({
       </div>
 
       {/* Composer */}
-      <form onSubmit={handleSubmit} className="p-3 border-t border-hairline space-y-2">
+      <form hidden={readOnly} onSubmit={handleSubmit} className="p-3 border-t border-hairline space-y-2">
         {error && (
           <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
             {error}

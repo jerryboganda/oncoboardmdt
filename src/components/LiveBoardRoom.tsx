@@ -11,10 +11,10 @@ import {
   Users,
   Vote,
 } from 'lucide-react';
+import { isActingChair, isRadiologist, isSpecialist, leadsCase, SECONDARY_BUTTON } from '../lib/access';
 import { useBoardSocket } from '../hooks/useBoardSocket';
 import {
   calculateConsensusQuorum,
-  formatConsensusReportText,
 } from '../lib/clinicalRules';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
@@ -81,7 +81,7 @@ export function LiveBoardRoom({
   onOpenFullDossier,
 }: LiveBoardRoomProps) {
   const { pushToast } = useToast();
-  const initialCaseId = meeting.activeCaseId ?? meeting.agenda[0]?.caseId ?? cases[0]?.id ?? null;
+  const initialCaseId = meeting.activeCaseId ?? (meeting.roomStatus === 'Live' ? null : meeting.agenda[0]?.caseId ?? null);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(initialCaseId);
   const [activeStageTab, setActiveStageTab] = useState<'dicom' | 'summary'>('dicom');
 
@@ -107,41 +107,49 @@ export function LiveBoardRoom({
     'Medical Oncology | Initiate systemic therapy workup & consent | Within 7 days\nSurgical Oncology | Schedule pre-operative multidisciplinary clinic | Within 10 days',
   );
   const [signing, setSigning] = useState(false);
+  const [aiDrafted, setAiDrafted] = useState(false);
   const [draftingAi, setDraftingAi] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
 
   const activeCase = useMemo(
-    () => cases.find((c) => c.id === activeCaseId) ?? cases[0] ?? null,
-    [cases, activeCaseId],
+    () => cases.find((c) => c.id === activeCaseId && meeting.agenda.some((item) => item.caseId === c.id)) ?? null,
+    [cases, activeCaseId, meeting.agenda],
   );
+
+  useEffect(() => {
+    setActiveCaseId(meeting.activeCaseId ?? (meeting.roomStatus === 'Live' ? null : meeting.agenda[0]?.caseId ?? null));
+    setTimerSeconds((meeting.agenda.find((item) => item.caseId === meeting.activeCaseId)?.allocatedMinutes ?? 15) * 60);
+    setTimerRunning(false);
+  }, [meeting.id, meeting.activeCaseId, meeting.roomStatus]);
 
   // Load annotations & votes whenever active case changes
   useEffect(() => {
     if (!activeCase) return;
     let mounted = true;
-    api.getCaseDetail(activeCase.id).then((res) => {
+    setAnnotations([]); setVotes([]); setVoteRationale('');
+    Promise.all([api.getCaseDetail(activeCase.id), api.getMeetingVotes(activeCase.id, meeting.id)]).then(([res, tally]) => {
       if (!mounted) return;
       setAnnotations(res.annotations);
-      setVotes(res.votes);
-      setStagingConfirmed(
-        `${res.patientCase.tnmT} ${res.patientCase.tnmN} ${res.patientCase.tnmM} (${res.patientCase.stageGroup})`,
-      );
-      if (res.patientCase.consensus) {
-        setPrimaryRec(res.patientCase.consensus.primaryRecommendation);
-        setClinicalRationale(res.patientCase.consensus.clinicalRationale);
-        setTrialRec(res.patientCase.consensus.clinicalTrialRecommended);
-      } else {
-        setPrimaryRec('');
-        setClinicalRationale('');
-      }
+      setVotes(tally.votes);
+      onCaseUpdated(res.patientCase);
       const opts = DEFAULT_PATHWAY_OPTIONS[res.patientCase.organBoard] ?? DEFAULT_PATHWAY_OPTIONS.Thoracic;
       setSelectedVoteOption(opts[0]);
-    });
+    }).catch((err) => { if (mounted) setFeedbackError(err.message); });
     return () => {
       mounted = false;
     };
-  }, [activeCase?.id]);
+  }, [activeCase?.id, meeting.id]);
+
+  const draft = activeCase?.consensus ?? activeCase?.consensusDraft;
+  useEffect(() => {
+    setPrimaryRec(draft?.primaryRecommendation ?? '');
+    setClinicalRationale(draft?.clinicalRationale ?? '');
+    setTrialRec(draft?.clinicalTrialRecommended ?? '');
+    setActionsText(draft?.followUpActions.map((item) => `${item.specialty} | ${item.task} | ${item.dueWindow}`).join('\n') ?? '');
+    setStagingConfirmed(draft?.stagingConfirmed ?? (activeCase ? `${activeCase.tnmT} ${activeCase.tnmN} ${activeCase.tnmM} (${activeCase.stageGroup})` : ''));
+    setAiDrafted(false);
+  }, [activeCase?.id, activeCase?.consensusDraft?.revision, activeCase?.consensus?.signedOffAt]);
 
   // Countdown timer loop
   useEffect(() => {
@@ -168,6 +176,8 @@ export function LiveBoardRoom({
       },
       onConsensusSigned: (payload) => {
         onCaseUpdated(payload.patientCase);
+        const signed = payload.patientCase.consensus;
+        if (signed?.meetingId === meeting.id && signed.quorumVotes) setVotes(signed.quorumVotes);
       },
       onMeetingUpdated: (updated) => {
         onMeetingUpdated(updated);
@@ -177,27 +187,21 @@ export function LiveBoardRoom({
 
   const quorum = useMemo(() => calculateConsensusQuorum(votes), [votes]);
   // Mirrors the server rule; the server still enforces it.
-  const canSignOff = Boolean(clinician && (clinician.isChair || activeCase?.leadClinicianId === clinician.id));
+  const actingChair = Boolean(clinician && isActingChair(clinician, meeting));
+  const inReview = Boolean(activeCase && meeting.roomStatus === 'Live' && meeting.activeCaseId === activeCase.id && !activeCase.consensus);
+  const canSignOff = actingChair && inReview;
+  const canDraft = Boolean(activeCase && !activeCase.consensus && clinician && (canSignOff || leadsCase(clinician, activeCase)));
+  const canVote = Boolean(inReview && clinician && isSpecialist(clinician));
+  const canPresent = Boolean(clinician && isRadiologist(clinician) && activeCase && meeting.roomStatus === 'Live'
+    && meeting.activeCaseId === activeCase.id && meeting.agenda.some((item) => item.caseId === activeCase.id && item.presenterId === clinician.id));
 
   const handleSelectAgendaCase = async (caseId: string) => {
-    setActiveCaseId(caseId);
-    setTimerSeconds(15 * 60);
-    setTimerRunning(false);
-    setFeedbackSuccess(null);
+    if (!actingChair || meeting.roomStatus !== 'Live') { setActiveCaseId(caseId); return; }
     setFeedbackError(null);
     try {
-      const { meeting: updated } = await api.updateMeeting(meeting.id, { activeCaseId: caseId });
+      const { meeting: updated } = await api.updateMeeting(meeting.id, { activeCaseId: caseId, revision: meeting.revision });
       onMeetingUpdated(updated);
-      emitPresenterSync({
-        meetingId: meeting.id,
-        caseId,
-        sliceIndex: 11,
-        windowCenter: 40,
-        windowWidth: 400,
-      });
-    } catch {
-      // Allow local switch even if network blips
-    }
+    } catch (err) { setFeedbackError(err instanceof Error ? err.message : 'Unable to select the case.'); }
   };
 
   const handleCastVote = async (e: FormEvent) => {
@@ -208,7 +212,7 @@ export function LiveBoardRoom({
     try {
       const { votes: updatedVotes } = await api.castVote(activeCase.id, {
         optionLabel: selectedVoteOption,
-        rationale: voteRationale.trim() || 'Concurs with multidisciplinary guideline pathway.',
+        rationale: voteRationale.trim(),
         meetingId: meeting.id,
       });
       setVotes(updatedVotes);
@@ -233,6 +237,7 @@ export function LiveBoardRoom({
     setFeedbackError(null);
     try {
       const { minutes } = await api.aiDraftMinutes(activeCase.id, `meeting:${meeting.id}`);
+      setAiDrafted(true);
       setPrimaryRec(minutes.primaryRecommendation);
       setStagingConfirmed(minutes.stagingConfirmed);
       setClinicalRationale(minutes.clinicalRationale);
@@ -244,10 +249,10 @@ export function LiveBoardRoom({
             .join('\n'),
         );
       }
-      setFeedbackSuccess('AI drafted structured MDT consensus minutes. Review and click Sign Off to lock.');
+      setFeedbackSuccess('AI drafted structured MDT consensus minutes. Review the draft before saving.');
       pushToast({
         title: 'AI consensus minutes drafted',
-        description: `Review fields and click Sign Off to ratify ${activeCase.mrn}.`,
+        description: `Review the draft before saving it for ${activeCase.mrn}.`,
         variant: 'info',
         organBoard: activeCase.organBoard,
       });
@@ -258,7 +263,7 @@ export function LiveBoardRoom({
     }
   };
 
-  const handleSignConsensus = async (e: FormEvent) => {
+  const handleSaveDraft = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeCase) return;
     setFeedbackError(null);
@@ -284,7 +289,8 @@ export function LiveBoardRoom({
 
     setSigning(true);
     try {
-      const { patientCase: signedCase } = await api.signConsensus(activeCase.id, {
+      const { patientCase: signedCase } = await api.saveConsensusDraft(activeCase.id, {
+        revision: activeCase.consensusDraft?.revision ?? null,
         primaryRecommendation: primaryRec.trim(),
         stagingConfirmed: stagingConfirmed.trim(),
         clinicalRationale: clinicalRationale.trim(),
@@ -293,23 +299,44 @@ export function LiveBoardRoom({
         meetingId: meeting.id,
       });
       onCaseUpdated(signedCase);
-      setFeedbackSuccess(`Consensus electronically signed for ${signedCase.mrn}. Status updated to Consensus Reached.`);
+      setFeedbackSuccess('Draft saved for chair review.');
       pushToast({
-        title: `Consensus ratified for ${signedCase.mrn}`,
-        description: 'Plan locked and logged to clinical audit trail.',
+        title: 'Consensus draft saved',
         variant: 'success',
         organBoard: signedCase.organBoard,
       });
     } catch (err) {
-      setFeedbackError(err instanceof Error ? err.message : 'Unable to sign consensus.');
+      setFeedbackError(err instanceof Error ? err.message : 'Unable to save consensus draft.');
     } finally {
       setSigning(false);
     }
   };
 
-  const handleExportReport = () => {
+  const handleRatify = async () => {
+    if (!canSignOff || !activeCase?.consensusDraft || signing) return;
+    setSigning(true); setFeedbackError(null);
+    try {
+      const { patientCase } = await api.signConsensus(activeCase.id, meeting.id, activeCase.consensusDraft.revision);
+      onCaseUpdated(patientCase);
+      pushToast({ title: 'Consensus ratified', organBoard: patientCase.organBoard });
+    } catch (err) { setFeedbackError(err instanceof Error ? err.message : 'Unable to ratify consensus.'); }
+    finally { setSigning(false); }
+  };
+
+  const handleHandover = async () => {
+    try {
+      const { meeting: updated } = await api.updateMeeting(meeting.id, { revision: meeting.revision, handover: true });
+      onMeetingUpdated(updated);
+      pushToast({ title: 'Chair handed over to deputy' });
+    } catch (err) { setFeedbackError(err instanceof Error ? err.message : 'Unable to hand over.'); }
+  };
+
+  const handleExportReport = async () => {
     if (!activeCase) return;
-    const text = formatConsensusReportText(activeCase, votes, annotations);
+    const { text } = await api.exportCaseReport(activeCase.id).catch((err) => {
+      setFeedbackError(err.message); return { text: '' };
+    });
+    if (!text) return;
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -383,7 +410,7 @@ export function LiveBoardRoom({
             </span>
             <button
               type="button"
-              onClick={() => setTimerRunning((r) => !r)}
+              disabled={!actingChair} onClick={() => setTimerRunning((r) => !r)}
               aria-label={timerRunning ? 'Pause case timer' : 'Start case timer'}
               className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
             >
@@ -404,6 +431,9 @@ export function LiveBoardRoom({
 
           <button
             type="button"
+            disabled={!activeCase.consensus || !clinician || !(actingChair || leadsCase(clinician, activeCase)
+              || (clinician.specialty === 'MDT Coordinator' && clinician.boards.includes(activeCase.organBoard))
+              || activeCase.consensus.signedOffById === clinician.id)}
             onClick={handleExportReport}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
           >
@@ -582,6 +612,7 @@ export function LiveBoardRoom({
           {/* Presenting Stage: DICOM Viewer OR Clinical Summary */}
           {activeStageTab === 'dicom' ? (
             <DicomViewer
+              clinician={clinician}
               patientCase={activeCase}
               annotations={annotations}
               onAnnotationAdded={(a) => setAnnotations((prev) => [a, ...prev])}
@@ -589,12 +620,12 @@ export function LiveBoardRoom({
               externalSync={presenterSync}
               followPresenter={followPresenter}
               compact
-              onBroadcastSync={(state) =>
+              onBroadcastSync={canPresent ? (state) =>
                 emitPresenterSync({
                   meetingId: meeting.id,
                   caseId: activeCase.id,
                   ...state,
-                })
+                }) : undefined
               }
             />
           ) : (
@@ -688,7 +719,7 @@ export function LiveBoardRoom({
               </div>
 
               {/* Cast Vote Form */}
-              <form onSubmit={handleCastVote} className="pt-3 border-t border-hairline space-y-2.5">
+              <form hidden={!canVote} onSubmit={handleCastVote} className="pt-3 border-t border-hairline space-y-2.5">
                 <div>
                   <label htmlFor="vote-option" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Select Treatment Pathway Vote
@@ -713,7 +744,7 @@ export function LiveBoardRoom({
                   <input
                     id="vote-rationale"
                     type="text"
-                    value={voteRationale}
+                    required value={voteRationale}
                     onChange={(e) => setVoteRationale(e.target.value)}
                     placeholder="Brief clinical justification for your specialty..."
                     className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
@@ -729,6 +760,8 @@ export function LiveBoardRoom({
               </form>
             </section>
 
+            {actingChair && meeting.roomStatus === 'Live' && meeting.chairId === clinician?.id && meeting.deputyId &&
+              <button type="button" className={SECONDARY_BUTTON} onClick={handleHandover}>Hand Over to Deputy</button>}
             {/* Formal Consensus Sign-Off Form */}
             <section className="lg:col-span-6 rounded-lg bg-panel border border-hairline p-5 space-y-3.5">
               <div className="flex items-center justify-between gap-2 border-b border-hairline pb-3">
@@ -741,7 +774,7 @@ export function LiveBoardRoom({
                 <button
                   type="button"
                   onClick={handleDraftMinutesWithAi}
-                  disabled={draftingAi}
+                  disabled={draftingAi || !canDraft}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-xs font-medium text-blue-700 dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -749,7 +782,8 @@ export function LiveBoardRoom({
                 </button>
               </div>
 
-              <form onSubmit={handleSignConsensus} className="space-y-3">
+              <form onSubmit={handleSaveDraft} className="space-y-3">
+                <fieldset disabled={!canDraft || signing} className="space-y-3">
                 <div>
                   <label htmlFor="consensus-rec" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Primary Multidisciplinary Recommendation *
@@ -800,16 +834,23 @@ export function LiveBoardRoom({
                     className="w-full px-3 py-2 rounded-md text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
                   />
                 </div>
-                <button
-                  type="submit"
-                  disabled={signing || !canSignOff}
+                {aiDrafted && <p className="text-[11px] text-amber-700 dark:text-amber-400">AI-drafted minutes. For decision support only. Review against the clinical record before saving.</p>}
+                {canDraft && <button type="submit" className={SECONDARY_BUTTON}>Save Draft</button>}
+                </fieldset>
+                {canSignOff && <button
+                  type="button"
+                  onClick={handleRatify}
+                  disabled={signing || !quorum.quorumMet || !activeCase.consensusDraft
+                    || primaryRec !== draft?.primaryRecommendation || clinicalRationale !== draft?.clinicalRationale
+                    || stagingConfirmed !== draft?.stagingConfirmed || trialRec !== draft?.clinicalTrialRecommended
+                    || actionsText !== draft?.followUpActions.map((item) => `${item.specialty} | ${item.task} | ${item.dueWindow}`).join('\n')}
                   className="w-full py-2.5 px-4 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
                 >
                   {signing ? 'Locking Consensus...' : 'Sign Off & Ratify MDT Consensus'}
-                </button>
+                </button>}
                 {!canSignOff && (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Only the board chair or the case&apos;s lead clinician can sign off the consensus.
+                    The acting chair signs the saved draft after quorum is met.
                   </p>
                 )}
               </form>
@@ -818,6 +859,7 @@ export function LiveBoardRoom({
 
           {/* Live Room Secure Messaging */}
           <CaseChatPanel
+            readOnly={meeting.roomStatus === 'Completed' || Boolean(meeting.archivedAt)}
             roomId={`meeting:${meeting.id}`}
             caseId={activeCase.id}
             tokenVersion={tokenVersion}

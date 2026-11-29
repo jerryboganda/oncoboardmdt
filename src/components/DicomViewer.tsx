@@ -76,6 +76,7 @@ function buildUploadedVolume(parsed: ParsedDicom[], seriesId: string): DicomSeri
 }
 
 interface DicomViewerProps {
+  clinician: import('../types').Clinician | null;
   patientCase: PatientCase;
   annotations: ImagingAnnotation[];
   onAnnotationAdded: (annotation: ImagingAnnotation) => void;
@@ -100,6 +101,7 @@ interface DraftMeasurement {
 }
 
 export function DicomViewer({
+  clinician,
   patientCase,
   annotations,
   onAnnotationAdded,
@@ -110,6 +112,7 @@ export function DicomViewer({
   compact = false,
 }: DicomViewerProps) {
   const { pushToast } = useToast();
+  const canEdit = clinician?.specialty === 'Diagnostic Radiology' && clinician.accessApproved && !patientCase.archivedAt && !patientCase.consensus;
   const preloadedCurrent = useMemo(
     () =>
       buildPreloadedDicomVolume(
@@ -764,7 +767,7 @@ export function DicomViewer({
           />
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            hidden={!canEdit} onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -789,7 +792,7 @@ export function DicomViewer({
               </select>
             </>
           )}
-          {storedFiles.length > 0 && (
+          {canEdit && clinician?.boards.includes(patientCase.organBoard) && storedFiles.length > 0 && (
             <button
               type="button"
               onClick={() => {
@@ -833,7 +836,7 @@ export function DicomViewer({
             type="button"
             whileTap={{ scale: 0.97 }}
             onClick={handleRunAiDicomAssist}
-            disabled={aiLoading}
+            hidden={clinician?.specialty !== 'Diagnostic Radiology'} disabled={aiLoading}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1110,6 +1113,7 @@ export function DicomViewer({
                     whileTap={{ scale: 0.97 }}
                     disabled={savingAnnot}
                     onClick={handleSaveAnnotation}
+                    hidden={!canEdit}
                     className="px-3 py-1.5 rounded bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-50"
                   >
                     {savingAnnot ? 'Saving...' : 'Save to Chart'}
@@ -1163,7 +1167,7 @@ export function DicomViewer({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteAnnotation(a.id)}
+                        hidden={!canEdit || a.authorId !== clinician?.id} onClick={() => handleDeleteAnnotation(a.id)}
                         aria-label={`Delete annotation ${a.label}`}
                         className="p-1 rounded text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                       >
@@ -1283,7 +1287,7 @@ export function DicomViewer({
           <p className="text-xs leading-relaxed text-ink-muted">
             This permanently removes {storedFiles.length} stored DICOM file(s)
             {seriesGroups.length > 1 ? ` across ${seriesGroups.length} series` : ''} from the server for every clinician.
-            Saved measurements stay. Only the lead clinician or a board chair can delete stored imaging.
+            Saved measurements stay. Diagnostic Radiology can delete stored imaging in the case’s owning board.
           </p>
           <div className="flex items-center justify-end gap-2.5">
             <button

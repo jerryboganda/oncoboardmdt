@@ -8,7 +8,7 @@ interface TopBarProps {
   activeBoardAccent?: BoardColorKey | null;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onOpenNewCase: () => void;
+  onOpenNewCase?: () => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -102,6 +102,7 @@ export function TopBar({
           type="button"
           whileTap={{ scale: 0.97 }}
           onClick={onOpenNewCase}
+          disabled={!onOpenNewCase}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />

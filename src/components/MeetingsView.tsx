@@ -3,11 +3,14 @@ import { motion } from 'motion/react';
 import { Archive, ArchiveRestore, CalendarPlus, Clock, Radio, Users, X } from 'lucide-react';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
-import type { MdtMeeting, OrganBoard, PatientCase } from '../types';
+import { FORM_CONTROL, FORM_LABEL, isActingChair, isCoordinator, isRadiologist, isSpecialist, managesMeeting, SECONDARY_BUTTON } from '../lib/access';
+import type { Clinician, MdtMeeting, OrganBoard, PatientCase } from '../types';
 import { SpringModal } from './MotionPrimitives';
 import { useToast } from './ToastProvider';
 
 interface MeetingsViewProps {
+  clinician: Clinician;
+  clinicians: Clinician[];
   meetings: MdtMeeting[];
   cases: PatientCase[];
   onMeetingCreated: (meeting: MdtMeeting) => void;
@@ -19,6 +22,8 @@ interface MeetingsViewProps {
 }
 
 export function MeetingsView({
+  clinician,
+  clinicians,
   meetings,
   cases,
   onMeetingCreated,
@@ -35,7 +40,15 @@ export function MeetingsView({
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
-  const [organBoard, setOrganBoard] = useState<OrganBoard | 'Multi-Organ'>('Multi-Organ');
+  const [organBoard, setOrganBoard] = useState<OrganBoard | 'Multi-Organ'>(clinician.boards[0] ?? 'Multi-Organ');
+  const [editTarget, setEditTarget] = useState<MdtMeeting | null>(null);
+  const [chairId, setChairId] = useState('');
+  const [deputyId, setDeputyId] = useState('');
+  const [multiBoards, setMultiBoards] = useState<OrganBoard[]>([]);
+  const [presenters, setPresenters] = useState<Record<string, string>>({});
+  const boards = organBoard === 'Multi-Organ' ? multiBoards : [organBoard];
+  const chairs = clinicians.filter((item) => isSpecialist(item) && item.isChair && !item.disabledAt && boards.every((board) => item.boards.includes(board)));
+  const availableCases = cases.filter((item) => !item.consensus && boards.some((board) => item.organBoard === board || item.referredBoards.includes(board)));
   // Tomorrow at 14:00 local time, in the format a datetime-local input expects.
   const [scheduledStart, setScheduledStart] = useState(() => {
     const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -44,9 +57,7 @@ export function MeetingsView({
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
   const [durationMinutes, setDurationMinutes] = useState('60');
-  const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>(() =>
-    cases.slice(0, 2).map((c) => c.id),
-  );
+  const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,21 +70,30 @@ export function MeetingsView({
   const handleSchedule = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!title.trim() || !scheduledStart) {
+    if (!editTarget && (!title.trim() || !scheduledStart)) {
       setError('Meeting title and scheduled start date/time are required.');
       return;
     }
     setSubmitting(true);
     try {
-      const { meeting } = await api.createMeeting({
-        title: title.trim(),
-        organBoard,
-        scheduledStart: new Date(scheduledStart).toISOString(),
-        durationMinutes: Number(durationMinutes) || 60,
-        caseIds: selectedCaseIds,
-      });
-      onMeetingCreated(meeting);
+      const agenda = selectedCaseIds.map((caseId) => ({
+        caseId, presenterId: presenters[caseId] ?? '',
+        allocatedMinutes: editTarget?.agenda.find((item) => item.caseId === caseId)?.allocatedMinutes ?? 15,
+      }));
+      const assignments = { chairId, deputyId, participatingBoards: boards };
+      let meeting: MdtMeeting;
+      if (editTarget) {
+        ({ meeting } = await api.updateMeeting(editTarget.id, { ...assignments, revision: editTarget.revision, agenda }));
+        onMeetingUpdated(meeting);
+      } else {
+        ({ meeting } = await api.createMeeting({ ...assignments, title: title.trim(), organBoard, agenda,
+          scheduledStart: new Date(scheduledStart).toISOString(), durationMinutes: Number(durationMinutes) || 60 }));
+        onMeetingCreated(meeting);
+      }
+      setEditTarget(null);
       setTitle('');
+      setSelectedCaseIds([]);
+      setPresenters({});
       pushToast({
         title: 'Tumour Board scheduled',
         description: `${meeting.title} (${meeting.organBoard} Board) saved with ${meeting.agenda.length} queued case(s).`,
@@ -131,7 +151,7 @@ export function MeetingsView({
     const nextStatus = meeting.roomStatus === 'Live' ? 'Completed' : 'Live';
     let updated: MdtMeeting;
     try {
-      ({ meeting: updated } = await api.updateMeeting(meeting.id, { roomStatus: nextStatus }));
+      ({ meeting: updated } = await api.updateMeeting(meeting.id, { roomStatus: nextStatus, revision: meeting.revision }));
     } catch (err) {
       pushToast({
         title: nextStatus === 'Live' ? 'Session not started' : 'Session not ended',
@@ -230,15 +250,28 @@ export function MeetingsView({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <motion.button
+                      {((m.roomStatus === 'Scheduled' && Boolean(m.chairId) && managesMeeting(clinician, m)) || (m.roomStatus === 'Live' && isActingChair(clinician, m))) && <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
                         onClick={() => handleToggleLive(m)}
                         className="px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
                       >
                         {m.roomStatus === 'Live' ? 'End Session' : 'Go Live'}
-                      </motion.button>
-                      {m.roomStatus !== 'Live' && (
+                      </motion.button>}
+                      {(m.roomStatus === 'Scheduled' || (m.roomStatus === 'Live' && !m.chairId))
+                        && (managesMeeting(clinician, m) || (m.organBoard === 'Multi-Organ' && !m.participatingBoards.length && isCoordinator(clinician))) &&
+                        <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} onClick={() => {
+                          setEditTarget(m);
+                          setOrganBoard(m.organBoard);
+                          setMultiBoards(m.participatingBoards.length ? m.participatingBoards : [...new Set(cases.filter((item) =>
+                            m.agenda.some((entry) => entry.caseId === item.id)).map((item) => item.organBoard))]);
+                          setChairId(m.chairId ?? '');
+                          setDeputyId(m.deputyId ?? '');
+                          setPresenters(Object.fromEntries(m.agenda.map((item) => [item.caseId, item.presenterId ?? ''])));
+                          setSelectedCaseIds(m.agenda.map((item) => item.caseId));
+                          setError(null);
+                        }}>Edit Agenda</motion.button>}
+                      {m.roomStatus !== 'Live' && managesMeeting(clinician, m) && (
                         <motion.button
                           type="button"
                           whileTap={{ scale: 0.97 }}
@@ -255,7 +288,7 @@ export function MeetingsView({
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
-                        onClick={() => onEnterLiveRoom(m.id)}
+                        hidden={!m.chairId && m.participatingBoards.length === 0} onClick={() => onEnterLiveRoom(m.id)}
                         className="px-3.5 py-2 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold whitespace-nowrap transition-colors"
                       >
                         Enter Room
@@ -343,6 +376,7 @@ export function MeetingsView({
                       whileTap={{ scale: 0.96 }}
                       disabled={restoringId === m.id}
                       onClick={() => handleRestore(m)}
+                      hidden={!managesMeeting(clinician, m)}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
                     >
                       <ArchiveRestore className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
@@ -357,7 +391,7 @@ export function MeetingsView({
       </div>
 
       {/* Right: Schedule New Tumour Board Session Form */}
-      <div className="lg:col-span-5">
+      {isCoordinator(clinician) && <div className="lg:col-span-5">
         <form
           onSubmit={handleSchedule}
           className="relative overflow-hidden rounded-lg bg-panel border border-hairline sticky top-22"
@@ -368,7 +402,7 @@ export function MeetingsView({
             <div className="flex items-center gap-2">
               <CalendarPlus className={`h-4 w-4 ${getOrganBoardTheme(organBoard).textClass}`} aria-hidden="true" />
               <h3 className="font-display text-sm font-semibold text-ink">
-                Schedule Tumour Board Session
+                {editTarget ? 'Edit Agenda and Assignments' : 'Schedule Tumour Board Session'}
               </h3>
             </div>
             <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${getOrganBoardTheme(organBoard).textClass}`}>
@@ -386,7 +420,7 @@ export function MeetingsView({
             </div>
           )}
 
-          <div>
+          {!editTarget && <div>
             <label htmlFor="mtg-title" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
               Board Session Title *
             </label>
@@ -396,9 +430,9 @@ export function MeetingsView({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. GI & Hepatobiliary Surgical Resectability Board"
-              className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
+              className={FORM_CONTROL}
             />
-          </div>
+          </div>}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -408,15 +442,13 @@ export function MeetingsView({
               <select
                 id="mtg-board"
                 value={organBoard}
-                onChange={(e) => setOrganBoard(e.target.value as OrganBoard | 'Multi-Organ')}
+                disabled={Boolean(editTarget)} onChange={(e) => {
+                  setOrganBoard(e.target.value as OrganBoard | 'Multi-Organ'); setSelectedCaseIds([]); setChairId(''); setDeputyId('');
+                }}
                 className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               >
-                <option value="Multi-Organ">Multi-Organ</option>
-                <option value="Thoracic">Thoracic</option>
-                <option value="Neuro">Neuro</option>
-                <option value="Breast">Breast</option>
-                <option value="GI">GI</option>
-                <option value="Heme">Heme</option>
+                {clinician.boards.length > 1 && <option value="Multi-Organ">Multi-Organ</option>}
+                {clinician.boards.map((board) => <option key={board}>{board}</option>)}
               </select>
             </div>
             <div>
@@ -428,6 +460,7 @@ export function MeetingsView({
                 type="number"
                 min={15}
                 max={240}
+                disabled={Boolean(editTarget)}
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(e.target.value)}
                 className="w-full px-3 py-2 rounded-md text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
@@ -442,22 +475,44 @@ export function MeetingsView({
             <input
               id="mtg-start"
               type="datetime-local"
+              disabled={Boolean(editTarget)}
               value={scheduledStart}
               onChange={(e) => setScheduledStart(e.target.value)}
               className="w-full px-3 py-2 rounded-md text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
             />
           </div>
 
+          {organBoard === 'Multi-Organ' && <fieldset>
+            <legend className={FORM_LABEL}>Participating Boards</legend>
+            {clinician.boards.map((board) => <label className={FORM_LABEL} key={board}>
+              <input type="checkbox" checked={multiBoards.includes(board)} onChange={(event) => {
+                setMultiBoards(event.target.checked ? [...multiBoards, board] : multiBoards.filter((item) => item !== board));
+                setChairId(''); setDeputyId(''); setSelectedCaseIds([]);
+              }} /> {board}
+            </label>)}
+          </fieldset>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label htmlFor="meeting-chair" className={FORM_LABEL}>Board Chair *</label>
+              <select id="meeting-chair" className={FORM_CONTROL} value={chairId} onChange={(event) => setChairId(event.target.value)} required>
+                <option value="">Choose chair</option>{chairs.map((item) => <option key={item.id} value={item.id}>{item.fullName}</option>)}
+              </select>
+            </div>
+            <div><label htmlFor="meeting-deputy" className={FORM_LABEL}>Deputy Chair</label>
+              <select id="meeting-deputy" className={FORM_CONTROL} value={deputyId} onChange={(event) => setDeputyId(event.target.value)}>
+                <option value="">No deputy</option>{chairs.filter((item) => item.id !== chairId).map((item) => <option key={item.id} value={item.id}>{item.fullName}</option>)}
+              </select>
+            </div>
+          </div>
           <div>
             <p className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Select Cases for Board Agenda ({selectedCaseIds.length} selected)
             </p>
             <div className="max-h-52 overflow-y-auto divide-y divide-hairline border border-slate-200 dark:border-slate-700 rounded-md">
-              {cases.map((c) => {
+              {availableCases.map((c) => {
                 const checked = selectedCaseIds.includes(c.id);
                 return (
+                  <div key={c.id}>
                   <label
-                    key={c.id}
                     className="flex items-start gap-2.5 p-2.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 text-xs"
                   >
                     <input
@@ -476,6 +531,17 @@ export function MeetingsView({
                       </span>
                     </span>
                   </label>
+                  {checked && <div className="px-3 pb-3">
+                    <label htmlFor={`presenter-${c.id}`} className={FORM_LABEL}>Radiology Presenter for {c.mrn} *</label>
+                    <select id={`presenter-${c.id}`} className={FORM_CONTROL} value={presenters[c.id] ?? ''}
+                      onChange={(event) => setPresenters({ ...presenters, [c.id]: event.target.value })} required>
+                      <option value="">Choose presenter</option>
+                      {clinicians.filter((item) => !item.disabledAt && isRadiologist(item) && item.boards.some((board) => boards.includes(board))
+                        && item.boards.some((board) => board === c.organBoard || c.referredBoards.includes(board)))
+                        .map((item) => <option key={item.id} value={item.id}>{item.fullName}</option>)}
+                    </select>
+                  </div>}
+                  </div>
                 );
               })}
             </div>
@@ -487,11 +553,14 @@ export function MeetingsView({
             disabled={submitting}
             className="w-full py-2.5 px-4 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-50 transition-colors"
           >
-            {submitting ? 'Scheduling...' : 'Schedule Tumour Board'}
+            {submitting ? 'Saving...' : editTarget ? 'Save Agenda' : 'Schedule Tumour Board'}
           </motion.button>
+          {editTarget && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} onClick={() => {
+            setEditTarget(null); setOrganBoard(clinician.boards[0] ?? 'Multi-Organ'); setChairId(''); setDeputyId(''); setSelectedCaseIds([]);
+          }}>Cancel Edit</motion.button>}
           </div>
         </form>
-      </div>
+      </div>}
 
       <SpringModal
         open={archiveTarget !== null}
@@ -526,7 +595,7 @@ export function MeetingsView({
           )}
           <p className="text-xs leading-relaxed text-ink-muted">
             {archiveTarget?.title} will no longer appear in the schedule or the Live Board Room. The record
-            and its audit trail stay in the database, and a board chair can have it restored.
+            and its audit trail stay in the database. A coordinator can restore it.
           </p>
           <div className="flex items-center justify-end gap-2.5">
             <button

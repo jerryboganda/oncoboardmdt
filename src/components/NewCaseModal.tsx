@@ -1,25 +1,29 @@
 import { useState, type FormEvent } from 'react';
+import { FORM_CONTROL, FORM_LABEL, isSpecialist } from '../lib/access';
 import { X } from 'lucide-react';
 import { deriveStageGroup } from '../lib/clinicalRules';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
-import type { CaseUrgency, OrganBoard, PatientCase } from '../types';
+import type { Clinician, CaseUrgency, OrganBoard, PatientCase } from '../types';
 import { SpringModal } from './MotionPrimitives';
 import { useToast } from './ToastProvider';
 
 interface NewCaseModalProps {
   open: boolean;
+  boards: OrganBoard[];
+  clinicians: Clinician[];
   onClose: () => void;
   onCreated: (created: PatientCase) => void;
 }
 
-export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
+export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: NewCaseModalProps) {
   const { pushToast } = useToast();
   const [mrn, setMrn] = useState('');
   const [patientInitials, setPatientInitials] = useState('');
   const [age, setAge] = useState('62');
   const [sex, setSex] = useState<'Female' | 'Male' | 'Other'>('Female');
-  const [organBoard, setOrganBoard] = useState<OrganBoard>('Thoracic');
+  const [organBoard, setOrganBoard] = useState<OrganBoard | ''>('');
+  const [leadClinicianId, setLeadClinicianId] = useState('');
   const [primaryDiagnosis, setPrimaryDiagnosis] = useState('');
   const [histology, setHistology] = useState('');
   const [tnmT, setTnmT] = useState('T2b');
@@ -33,7 +37,8 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
   const [submitting, setSubmitting] = useState(false);
 
   const estimatedStage = deriveStageGroup(tnmT, tnmN, tnmM);
-  const boardToken = getOrganBoardTheme(organBoard);
+  const board = boards.find((item) => item === organBoard) ?? boards[0];
+  const boardToken = getOrganBoardTheme(board ?? 'Multi-Organ');
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -50,6 +55,7 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
       return;
     }
 
+    if (!board || !leadClinicianId) { setError('Choose an organ board and a case lead.'); return; }
     setSubmitting(true);
     try {
       const { patientCase } = await api.createCase({
@@ -57,7 +63,8 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
         patientInitials: patientInitials.trim(),
         age: parsedAge,
         sex,
-        organBoard,
+        organBoard: board,
+        leadClinicianId,
         primaryDiagnosis: primaryDiagnosis.trim(),
         histology: histology.trim() || 'Histology pending final pathology report',
         tnmT: tnmT.trim(),
@@ -119,6 +126,15 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <div>
+            <label htmlFor="case-lead" className={FORM_LABEL}>Case Lead *</label>
+            <select id="case-lead" value={leadClinicianId} onChange={(event) => setLeadClinicianId(event.target.value)} className={FORM_CONTROL} required>
+              <option value="">Choose a case lead</option>
+              {clinicians.filter((item) => isSpecialist(item) && !item.disabledAt && board && item.boards.includes(board))
+                .map((item) => <option key={item.id} value={item.id}>{item.fullName} · {item.specialty}</option>)}
+            </select>
+          </div>
+
           {error && (
             <div
               role="alert"
@@ -193,15 +209,11 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
               </label>
               <select
                 id="intake-board"
-                value={organBoard}
-                onChange={(e) => setOrganBoard(e.target.value as OrganBoard)}
+                value={board ?? ''}
+                onChange={(e) => { setOrganBoard(e.target.value as OrganBoard); setLeadClinicianId(''); }}
                 className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               >
-                <option value="Thoracic">Thoracic</option>
-                <option value="Neuro">Neuro</option>
-                <option value="Breast">Breast</option>
-                <option value="GI">GI</option>
-                <option value="Heme">Heme</option>
+                {boards.map((item) => <option key={item}>{item}</option>)}
               </select>
             </div>
             <div>

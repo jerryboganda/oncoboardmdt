@@ -40,6 +40,7 @@ export function useBoardSocket(
       return;
     }
 
+    setPresenterSync(null);
     let cancelled = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -93,12 +94,14 @@ export function useBoardSocket(
             case 'annotation:saved':
               callbacksRef.current.onAnnotationSaved?.(parsed.payload as ImagingAnnotation);
               break;
+            case 'case:updated':
             case 'consensus:signed':
               callbacksRef.current.onConsensusSigned?.(
                 parsed.payload as { caseId: string; patientCase: PatientCase },
               );
               break;
             case 'meeting:updated':
+              setPresenterSync(null);
               callbacksRef.current.onMeetingUpdated?.(parsed.payload as MdtMeeting);
               break;
           }
@@ -107,9 +110,15 @@ export function useBoardSocket(
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (cancelled) return;
         setConnected(false);
+        setPresence([]);
+        setPresenterSync(null);
+        if (event.code === 4401 || event.code === 4403) {
+          window.dispatchEvent(new Event('oncoboard-access-changed'));
+          if (event.code === 4401) return;
+        }
         reconnectTimer = setTimeout(connect, 2500);
       };
 

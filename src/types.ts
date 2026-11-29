@@ -27,6 +27,9 @@ export interface Clinician {
   title: string;
   institution: string;
   isChair: boolean;
+  accessApproved: boolean;
+  isAccessAdmin: boolean;
+  boards: OrganBoard[];
   disabledAt?: string | null;
   createdAt: string;
 }
@@ -103,6 +106,10 @@ export interface ConsensusPlan {
   signedOffBy: string;
   signedOffSpecialty: SpecialtyRole;
   signedOffAt: string;
+  signedOffById?: string;
+  meetingId?: string;
+  quorumVotes?: ConsensusVote[];
+  reportText?: string;
 }
 
 export interface PatientCase {
@@ -122,6 +129,10 @@ export interface PatientCase {
   urgency: CaseUrgency;
   status: CaseStatus;
   leadClinicianId: string;
+  referredBoards: OrganBoard[];
+  contributions: Partial<Record<SpecialtyRole, { findings: string; recommendation: string; authorId: string; updatedAt: string; revision?: string }>>;
+  sectionRevisions: Record<'intake' | 'lead' | 'treatment' | 'lab', string>;
+  consensusDraft: (Omit<ConsensusPlan, 'signedOffBy' | 'signedOffSpecialty' | 'signedOffAt'> & { revision: string }) | null;
   clinicalSummary: string;
   treatmentHistory: TreatmentEvent[];
   labs: LabMarker[];
@@ -161,6 +172,7 @@ export interface ImagingAnnotation {
   meanHu: number | null;
   authorName: string;
   authorSpecialty: SpecialtyRole;
+  authorId?: string;
   createdAt: string;
 }
 
@@ -168,6 +180,7 @@ export interface AgendaItem {
   caseId: string;
   presenterName: string;
   presenterSpecialty: SpecialtyRole;
+  presenterId?: string;
   allocatedMinutes: number;
   completed: boolean;
 }
@@ -179,6 +192,11 @@ export interface MdtMeeting {
   scheduledStart: string;
   durationMinutes: number;
   chairName: string;
+  chairId?: string;
+  deputyId?: string;
+  actingChairId?: string;
+  participatingBoards: OrganBoard[];
+  revision: number;
   roomStatus: 'Scheduled' | 'Live' | 'Completed';
   agenda: AgendaItem[];
   activeCaseId: string | null;

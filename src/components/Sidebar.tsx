@@ -1,3 +1,4 @@
+import { canAudit } from '../lib/access';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -62,6 +63,7 @@ export function Sidebar({
     },
     { id: 'audit', label: 'Audit & Database', icon: Database },
   ];
+  const allowedNav = navItems.filter((item) => item.id === 'audit' ? clinician && canAudit(clinician) : clinician?.accessApproved);
 
   const renderSidebarContent = (layoutPrefix: string) => (
     <div className="flex h-full flex-col bg-panel border-r border-hairline">
@@ -121,7 +123,7 @@ export function Sidebar({
         <p className="px-2.5 pb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
           Clinical Workspaces
         </p>
-        {navItems.map((item) => {
+        {allowedNav.map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
           return (
@@ -202,7 +204,7 @@ export function Sidebar({
             <span className="relative z-10 font-mono text-xs tabular-nums">{cases.length}</span>
           </button>
 
-          {ORGAN_BOARDS.map((board) => {
+          {ORGAN_BOARDS.filter((board) => clinician?.boards.includes(board) || cases.some((item) => item.organBoard === board)).map((board) => {
             const count = cases.filter((c) => c.organBoard === board).length;
             const active =
               (activeSection === 'registry' || activeSection === 'analytics') &&

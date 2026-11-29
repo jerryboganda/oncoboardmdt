@@ -12,10 +12,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { formatConsensusReportText } from '../lib/clinicalRules';
+import { isRadiologist, isSpecialist, leadsCase, managesBoard } from '../lib/access';
+import { CaseRoleWork, PathologyWork } from './CaseRoleWork';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
-import type { CaseStatus, ConsensusVote, ImagingAnnotation, PatientCase } from '../types';
+import type { Clinician, ImagingAnnotation, PatientCase } from '../types';
 import { AiAssistPanel } from './AiAssistPanel';
 import { CaseChatPanel } from './CaseChatPanel';
 import { DicomViewer } from './DicomViewer';
@@ -26,6 +27,8 @@ import { useToast } from './ToastProvider';
 type DossierTab = 'overview' | 'dicom' | 'pathology' | 'discussion' | 'ai';
 
 interface CaseDossierViewProps {
+  clinician: Clinician;
+  clinicians: Clinician[];
   caseId: string;
   tokenVersion: string | null;
   onBack: () => void;
@@ -34,6 +37,8 @@ interface CaseDossierViewProps {
 }
 
 export function CaseDossierView({
+  clinician,
+  clinicians,
   caseId,
   tokenVersion,
   onBack,
@@ -41,13 +46,11 @@ export function CaseDossierView({
   onCaseArchived,
 }: CaseDossierViewProps) {
   const { pushToast } = useToast();
-  const [activeTab, setActiveTab] = useState<DossierTab>('overview');
+  const [activeTab, setActiveTab] = useState<DossierTab>(isRadiologist(clinician) ? 'dicom' : clinician.specialty === 'Molecular Pathology' ? 'pathology' : 'overview');
   const [patientCase, setPatientCase] = useState<PatientCase | null>(null);
   const [annotations, setAnnotations] = useState<ImagingAnnotation[]>([]);
-  const [votes, setVotes] = useState<ConsensusVote[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [updatingStatus, setUpdatingStatus] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
@@ -62,7 +65,6 @@ export function CaseDossierView({
         if (!active) return;
         setPatientCase(res.patientCase);
         setAnnotations(res.annotations);
-        setVotes(res.votes);
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load case dossier.');
@@ -74,31 +76,6 @@ export function CaseDossierView({
       active = false;
     };
   }, [caseId]);
-
-  const handleStatusChange = async (newStatus: CaseStatus) => {
-    if (!patientCase) return;
-    setUpdatingStatus(true);
-    try {
-      const { patientCase: updated } = await api.updateCase(patientCase.id, { status: newStatus });
-      setPatientCase(updated);
-      onCaseUpdated(updated);
-      pushToast({
-        title: `Case status updated to ${newStatus}`,
-        description: `${updated.mrn} (${updated.organBoard} Board) saved to SQL registry.`,
-        variant: 'info',
-        organBoard: updated.organBoard,
-      });
-    } catch (err) {
-      pushToast({
-        title: 'Status not updated',
-        description: err instanceof Error ? err.message : 'Unable to update this case.',
-        variant: 'warning',
-        organBoard: patientCase.organBoard,
-      });
-    } finally {
-      setUpdatingStatus(false);
-    }
-  };
 
   const handleArchive = async () => {
     if (!patientCase) return;
@@ -119,9 +96,12 @@ export function CaseDossierView({
     }
   };
 
-  const handleDownloadReport = () => {
+  const handleDownloadReport = async () => {
     if (!patientCase) return;
-    const text = formatConsensusReportText(patientCase, votes, annotations);
+    const { text } = await api.exportCaseReport(patientCase.id).catch((err) => {
+      pushToast({ title: 'Report unavailable', description: err.message, variant: 'warning' }); return { text: '' };
+    });
+    if (!text) return;
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -160,6 +140,9 @@ export function CaseDossierView({
     );
   }
 
+  const saveCase = (updated: PatientCase) => { setPatientCase(updated); onCaseUpdated(updated); };
+  const manageCase = !patientCase.archivedAt && managesBoard(clinician, patientCase.organBoard);
+  const canExport = patientCase.consensus && (manageCase || leadsCase(clinician, patientCase) || patientCase.consensus.signedOffById === clinician.id);
   const tabs: { id: DossierTab; label: string; icon: typeof FileText }[] = [
     { id: 'overview', label: 'Clinical Overview', icon: FileText },
     { id: 'dicom', label: 'DICOM Imaging Studio', icon: Scan },
@@ -213,32 +196,18 @@ export function CaseDossierView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <label htmlFor="dossier-status-select" className="sr-only">
-                Workflow Status
-              </label>
-              <select
-                id="dossier-status-select"
-                value={patientCase.status}
-                disabled={updatingStatus}
-                onChange={(e) => handleStatusChange(e.target.value as CaseStatus)}
-                className="px-3 py-2 rounded-md text-xs font-medium bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 transition-colors"
-              >
-                <option value="Intake">Status: Intake</option>
-                <option value="Scheduled">Status: Scheduled</option>
-                <option value="In Review">Status: In Review</option>
-                <option value="Consensus Reached">Status: Consensus Reached</option>
-              </select>
+              <span className="text-xs text-ink-muted">{patientCase.archivedAt ? 'Archived' : patientCase.status}</span>
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.97 }}
-                onClick={handleDownloadReport}
+                hidden={!canExport} onClick={handleDownloadReport}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Export EHR Report</span>
               </motion.button>
               <motion.button
-                type="button"
+                type="button" hidden={!manageCase}
                 whileTap={{ scale: 0.97 }}
                 onClick={() => {
                   setArchiveError(null);
@@ -258,7 +227,7 @@ export function CaseDossierView({
             aria-label="Patient Dossier Sections"
             className="flex items-center gap-1 border-t border-hairline pt-3 overflow-x-auto"
           >
-            {tabs.map((tab) => {
+            {tabs.filter((tab) => tab.id !== 'ai' || isSpecialist(clinician)).map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
@@ -445,7 +414,7 @@ export function CaseDossierView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('ai')}
+                  hidden={!isSpecialist(clinician)} onClick={() => setActiveTab('ai')}
                   className="w-full px-3.5 py-2.5 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-left text-xs font-semibold flex items-center justify-between"
                 >
                   <span>Run AI Guideline Concordance</span>
@@ -457,8 +426,11 @@ export function CaseDossierView({
         </div>
       )}
 
+      {activeTab !== 'ai' && <CaseRoleWork patientCase={patientCase} clinician={clinician} clinicians={clinicians} onSaved={saveCase} />}
+
       {activeTab === 'dicom' && (
         <DicomViewer
+          clinician={clinician}
           patientCase={patientCase}
           annotations={annotations}
           onAnnotationAdded={(annot) => setAnnotations((prev) => [annot, ...prev])}
@@ -466,10 +438,15 @@ export function CaseDossierView({
         />
       )}
 
-      {activeTab === 'pathology' && <PathologyPanel patientCase={patientCase} />}
+      {activeTab === 'pathology' && <>
+        <PathologyPanel patientCase={patientCase} />
+        {clinician.specialty === 'Molecular Pathology' && !patientCase.archivedAt && !patientCase.consensus &&
+          <PathologyWork patientCase={patientCase} onSaved={saveCase} />}
+      </>}
 
       {activeTab === 'discussion' && (
         <CaseChatPanel
+          readOnly={Boolean(patientCase.archivedAt)}
           roomId={`case:${patientCase.id}`}
           caseId={patientCase.id}
           tokenVersion={tokenVersion}
@@ -514,7 +491,7 @@ export function CaseDossierView({
           )}
           <p className="text-xs leading-relaxed text-ink-muted">
             The case leaves the Case Registry and can no longer receive votes, annotations or edits.
-            Its record and audit trail stay in the database, and the lead clinician or a board chair can
+            Its record and audit trail stay in the database, and a coordinator can
             restore it from the Archived status filter.
           </p>
           <div className="flex items-center justify-end gap-2.5">

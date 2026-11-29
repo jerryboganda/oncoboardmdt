@@ -1,7 +1,9 @@
+import { motion } from 'motion/react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { LogOut, X } from 'lucide-react';
 import { api, setAuthToken } from '../services/api';
-import type { Clinician, SpecialtyRole } from '../types';
+import { FORM_CONTROL, FORM_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../lib/access';
+import type { Clinician, OrganBoard, SpecialtyRole } from '../types';
 import { SlidingHighlight, SpringModal } from './MotionPrimitives';
 import { useToast } from './ToastProvider';
 
@@ -156,7 +158,27 @@ export function ClinicianAuthModal({
   };
 
   const canManageAccount = Boolean(activeClinician) && !demoMode;
-  const canAdminister = Boolean(activeClinician?.isChair);
+  const [editing, setEditing] = useState<Clinician | null>(null);
+  const canAdminister = Boolean(activeClinician?.isAccessAdmin);
+  const saveAccess = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editing) return;
+    setBusyId(editing.id);
+    setError(null);
+    try {
+      const { clinician } = await api.updateAccess(editing.id, {
+        specialty: editing.specialty, approved: editing.accessApproved, chair: editing.isChair, boards: editing.boards,
+      });
+      setManaged((items) => items.map((item) => item.id === clinician.id ? clinician : item));
+      setEditing(null);
+      pushToast({ title: 'Clinician access saved' });
+      if (clinician.id === activeClinician?.id) onSignedOut();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save clinician access.');
+    } finally {
+      setBusyId(null);
+    }
+  };
   const tabs = (
     [
       ['account', 'My Account'],
@@ -176,9 +198,9 @@ export function ClinicianAuthModal({
             ? canAdminister
             : true,
   );
-  const view = tabs.some(([id]) => id === mode) ? mode : canManageAccount ? 'account' : 'login';
+  const view = tabs.some(([id]) => id === mode) ? mode : canAdminister ? 'admin' : canManageAccount ? 'account' : 'login';
 
-  // Chairs see every account, including deactivated ones, so they can reactivate them.
+  // Access administrators see every account, including deactivated ones, so they can reactivate them.
   useEffect(() => {
     if (!open || view !== 'admin') return;
     let active = true;
@@ -343,19 +365,53 @@ export function ClinicianAuthModal({
                   <p>Shown once. Share it securely; they should change it after signing in.</p>
                 </div>
               )}
+              {editing && (
+                <form onSubmit={saveAccess} className="rounded-lg bg-panel border border-hairline p-5 space-y-4">
+                  <h3 className="font-display text-sm font-semibold text-ink">{editing.fullName}</h3>
+                  <div>
+                    <label htmlFor="verified-specialty" className={FORM_LABEL}>Verified Specialty</label>
+                    <select id="verified-specialty" className={FORM_CONTROL} value={editing.specialty}
+                      onChange={(event) => setEditing({ ...editing, specialty: event.target.value as SpecialtyRole, isChair: false })}>
+                      {SPECIALTIES.map((specialty) => <option key={specialty}>{specialty}</option>)}
+                    </select>
+                  </div>
+                  <label className={FORM_LABEL}><input type="checkbox" checked={editing.accessApproved}
+                    onChange={(event) => setEditing({ ...editing, accessApproved: event.target.checked, isChair: false })} /> Approve clinical access</label>
+                  {editing.accessApproved && (
+                    <fieldset>
+                      <legend className={FORM_LABEL}>Organ Boards</legend>
+                      {(['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'] as OrganBoard[]).map((board) => (
+                        <label key={board} className={FORM_LABEL}>
+                          <input type="checkbox" checked={editing.boards.includes(board)} onChange={(event) => setEditing({
+                            ...editing, boards: event.target.checked ? [...editing.boards, board] : editing.boards.filter((item) => item !== board),
+                          })} /> {board}
+                        </label>
+                      ))}
+                      {editing.specialty !== 'MDT Coordinator' && <label className={FORM_LABEL}><input type="checkbox" checked={editing.isChair}
+                        onChange={(event) => setEditing({ ...editing, isChair: event.target.checked })} /> Eligible to chair a meeting</label>}
+                    </fieldset>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <motion.button type="submit" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busyId === editing.id}>Save Access</motion.button>
+                    <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} onClick={() => setEditing(null)}>Cancel</motion.button>
+                  </div>
+                </form>
+              )}
               <ul className="max-h-72 overflow-y-auto divide-y divide-hairline">
                 {managed.map((c) => (
                   <li key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-ink truncate">{c.fullName}</p>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {c.specialty} · <span className="font-mono">{c.email}</span>
+                        {c.specialty} · <span className="font-mono">{c.email}</span> · {c.accessApproved ? c.boards.join(', ') : 'Pending access'}
                         {c.disabledAt && (
                           <span className="text-rose-700 dark:text-rose-400 font-semibold"> · Deactivated</span>
                         )}
                       </p>
                     </div>
-                    {c.id !== activeClinician?.id && (
+                    <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON}
+                      onClick={() => setEditing(c)}>Edit Access<span className="sr-only">{` for ${c.fullName}`}</span></motion.button>
+                    {c.id !== activeClinician?.id && !c.isAccessAdmin && (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"

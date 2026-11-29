@@ -4,31 +4,32 @@ import { api } from '../services/api';
 import type { AuditLogEntry, DbSystemInfo } from '../types';
 import { AnimatedNumber } from './MotionPrimitives';
 
-export function AuditAndInfraView() {
+export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [status, setStatus] = useState<(DbSystemInfo & { aiConfigured: boolean }) | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.getAuditLogs(), api.getSystemStatus()])
+    Promise.all([api.getAuditLogs(), showSystem ? api.getSystemStatus() : Promise.resolve(null)])
       .then(([auditRes, statusRes]) => {
         if (!active) return;
         setLogs(auditRes.logs);
         setStatus(statusRes);
       })
+      .catch(() => { if (active) setLogs([]); })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [showSystem]);
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-6">
       {/* Hostinger Business Plan MySQL & Relational Storage Status */}
-      <section className="rounded-lg bg-panel border border-hairline p-5 space-y-4">
+      {showSystem && <section className="rounded-lg bg-panel border border-hairline p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-hairline pb-3">
           <div className="flex items-center gap-2.5">
             <Database className="h-4 w-4 text-blue-700 dark:text-sky-400" aria-hidden="true" />
@@ -120,7 +121,7 @@ export function AuditAndInfraView() {
             </div>
           </div>
         )}
-      </section>
+      </section>}
 
       {/* Immutable Clinical Audit Trail */}
       <section className="rounded-lg bg-panel border border-hairline overflow-hidden">

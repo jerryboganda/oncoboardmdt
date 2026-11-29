@@ -22,16 +22,18 @@ import {
   buildMdtThroughputSeries,
   buildProcessingTimeMetrics,
   computeAnalyticsKpis,
-  formatAnalyticsCsv,
   SLA_TARGET_HOURS,
   type AnalyticsTimeframe,
 } from '../lib/clinicalAnalytics';
+import { api } from '../services/api';
 import { getOrganBoardHex, getOrganBoardTheme } from '../lib/organPalette';
 import type { MdtMeeting, OrganBoard, PatientCase } from '../types';
 import { AnimatedNumber, SlidingHighlight } from './MotionPrimitives';
 import { useToast } from './ToastProvider';
 
 interface ClinicalAnalyticsViewProps {
+  canExport: boolean;
+  permittedBoards: OrganBoard[];
   cases: PatientCase[];
   meetings: MdtMeeting[];
   theme: 'light' | 'dark';
@@ -94,6 +96,8 @@ function ClinicalChartTooltip({ active, payload, label, unitSuffix = '' }: Custo
 }
 
 export function ClinicalAnalyticsView({
+  canExport,
+  permittedBoards,
   cases,
   meetings,
   theme,
@@ -133,33 +137,37 @@ export function ClinicalAnalyticsView({
     [isDark],
   );
 
+  const visibleBoards = useMemo(
+    () => selectedOrgan === 'All' ? permittedBoards : permittedBoards.filter((board) => selectedOrgan === board),
+    [selectedOrgan, permittedBoards],
+  );
+
+  const scopedCases = useMemo(() => cases.filter((item) => visibleBoards.includes(item.organBoard)), [cases, visibleBoards]);
   const throughputSeries = useMemo(
-    () => buildMdtThroughputSeries(cases, meetings, selectedOrgan, timeframe),
-    [cases, meetings, selectedOrgan, timeframe],
+    () => buildMdtThroughputSeries(scopedCases, meetings, selectedOrgan, timeframe, visibleBoards),
+    [scopedCases, meetings, selectedOrgan, timeframe, visibleBoards],
   );
 
   const diagnosisTrends = useMemo(
-    () => buildDiagnosisTrendsByOrgan(cases, meetings, timeframe),
-    [cases, meetings, timeframe],
+    () => buildDiagnosisTrendsByOrgan(scopedCases, meetings, timeframe, visibleBoards),
+    [scopedCases, meetings, timeframe, visibleBoards],
   );
 
   const processingMetrics = useMemo(
-    () => buildProcessingTimeMetrics(cases, meetings, timeframe),
-    [cases, meetings, timeframe],
+    () => buildProcessingTimeMetrics(scopedCases, meetings, timeframe, undefined, visibleBoards),
+    [scopedCases, meetings, timeframe, visibleBoards],
   );
 
   const kpis = useMemo(
-    () => computeAnalyticsKpis(cases, meetings, selectedOrgan, timeframe),
-    [cases, meetings, selectedOrgan, timeframe],
+    () => computeAnalyticsKpis(scopedCases, meetings, selectedOrgan, timeframe, undefined, visibleBoards),
+    [scopedCases, meetings, selectedOrgan, timeframe, visibleBoards],
   );
 
-  const visibleBoards: OrganBoard[] = useMemo(
-    () => (selectedOrgan === 'All' ? ALL_ORGAN_BOARDS : [selectedOrgan]),
-    [selectedOrgan],
-  );
-
-  const handleExportCsv = () => {
-    const csv = formatAnalyticsCsv(throughputSeries, diagnosisTrends, processingMetrics);
+  const handleExportCsv = async () => {
+    const { text: csv } = await api.exportAnalytics(selectedOrgan, timeframe).catch((err) => {
+      pushToast({ title: 'CSV not exported', description: err.message, variant: 'warning' }); return { text: '' };
+    });
+    if (!csv) return;
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -234,7 +242,7 @@ export function ClinicalAnalyticsView({
           <motion.button
             type="button"
             whileTap={{ scale: 0.97 }}
-            onClick={handleExportCsv}
+            hidden={!canExport} onClick={handleExportCsv}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-panel text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -250,7 +258,7 @@ export function ClinicalAnalyticsView({
           aria-label="Organ Board Scope"
           className="flex items-center gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-900 border border-hairline overflow-x-auto max-w-full"
         >
-          {BOARDS_FILTER.map((board) => {
+          {BOARDS_FILTER.filter((board) => board === 'All' || permittedBoards.includes(board)).map((board) => {
             const active = selectedOrgan === board;
             const token = getOrganBoardTheme(board);
             return (

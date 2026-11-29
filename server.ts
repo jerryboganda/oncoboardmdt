@@ -37,20 +37,26 @@ import {
   draftConsensusMinutes,
   synthesizeCaseClinicalSupport,
 } from './server/ai';
+import {
+  canReadCase, canReadRoom, canReadRoomCase, isActingChair, isCoordinator, isRadiologist,
+  isSpecialist, leadsCase, loadCase, loadMeeting, managesBoard, managesMeeting, readMeeting, visibleMeeting,
+} from './server/access';
 import { boardHub } from './server/ws';
-import { deriveStageGroup } from './src/lib/clinicalRules';
+import { buildDiagnosisTrendsByOrgan, buildMdtThroughputSeries, buildProcessingTimeMetrics, formatAnalyticsCsv } from './src/lib/clinicalAnalytics';
+import { calculateConsensusQuorum, deriveStageGroup, formatConsensusReportText } from './src/lib/clinicalRules';
 import type {
-  CaseStatus,
+  Clinician,
+  MdtMeeting,
   CaseUrgency,
   ConsensusPlan,
   DicomPresetKey,
   OrganBoard,
+  PatientCase,
   SpecialtyRole,
 } from './src/types';
 
 const VALID_BOARDS = new Set<OrganBoard>(['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme']);
 const VALID_URGENCIES = new Set<CaseUrgency>(['Routine', 'Priority', 'Urgent']);
-const VALID_STATUSES = new Set<CaseStatus>(['Intake', 'Scheduled', 'In Review', 'Consensus Reached']);
 const VALID_ROLES = new Set<SpecialtyRole>([
   'Medical Oncology',
   'Surgical Oncology',
@@ -61,7 +67,6 @@ const VALID_ROLES = new Set<SpecialtyRole>([
 ]);
 
 const VALID_SEX = new Set(['Female', 'Male', 'Other']);
-const VALID_ROOM_STATUSES = new Set(['Scheduled', 'Live', 'Completed']);
 const VALID_MESSAGE_TAGS = new Set([
   'General',
   'Radiology Finding',
@@ -73,6 +78,27 @@ const VALID_MESSAGE_TAGS = new Set([
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
+function textFields(input: unknown, fields: string[]): input is Record<string, unknown> {
+  return isPlainObject(input) && fields.every((name) => typeof input[name] === 'string' && (input[name] as string).length <= 2000);
+}
+
+function structuredCaseData(key: string, input: unknown): boolean {
+  const validRows = (rows: unknown, check: (row: unknown) => boolean) =>
+    Array.isArray(rows) && rows.length <= 200 && rows.every(check);
+  if (key === 'treatmentHistory') return validRows(input, (row) => textFields(row, ['date', 'modality', 'regimen', 'outcome']));
+  if (key === 'pathology') {
+    return textFields(input, ['specimenId', 'biopsyDate', 'biopsySite', 'histology', 'grade', 'margins', 'pathologistNote'])
+      && validRows(input.ihcMarkers, (row) => textFields(row, ['marker', 'result', 'interpretation']));
+  }
+  return textFields(input, ['assayName', 'msiStatus', 'pdL1Score']) && ['MSS', 'MSI-H', 'Indeterminate'].includes(String(input.msiStatus))
+    && typeof input.tmbMutPerMb === 'number' && Number.isFinite(input.tmbMutPerMb) && input.tmbMutPerMb >= 0
+    && validRows(input.mutations, (row) => textFields(row, ['gene', 'variant', 'tier', 'actionableTherapy'])
+      && ['Tier I-A', 'Tier I-B', 'Tier II-C', 'Tier III'].includes(String(row.tier))
+      && typeof row.vafPercent === 'number' && Number.isFinite(row.vafPercent) && row.vafPercent >= 0 && row.vafPercent <= 100)
+    && validRows(input.trialMatches, (row) => textFields(row, ['nctId', 'title', 'phase', 'eligibilityStatus', 'biomarkerMatch'])
+      && ['Eligible', 'Screen Required', 'Ineligible'].includes(String(row.eligibilityStatus)));
+}
+
 // Full error text (which can include SQL) goes to the server log; production clients get the generic line.
 function fail(res: express.Response, err: unknown, fallback: string): void {
   console.error(`[api] ${fallback}`, err);
@@ -82,7 +108,7 @@ function fail(res: express.Response, err: unknown, fallback: string): void {
 
 // Writes against a missing or archived case would otherwise create orphan rows.
 async function caseExists(id: string): Promise<boolean> {
-  return Boolean(await db.queryOne('SELECT id FROM patient_cases WHERE id = ? AND archived_at IS NULL', [id]));
+  return Boolean(await db.queryOne('SELECT id FROM patient_cases WHERE id = ? AND archived_at IS NULL AND consensus_json IS NULL', [id]));
 }
 
 function mapBoardToPreset(board: OrganBoard): DicomPresetKey {
@@ -103,6 +129,9 @@ function mapBoardToPreset(board: OrganBoard): DicomPresetKey {
 // Demo mode (auto sign-in, clinician switching, seeded password) is on for local dev and
 // off in production unless DEMO_MODE=true is set in the hosting panel.
 const DEMO_MODE = process.env.DEMO_MODE === 'true' || process.env.NODE_ENV !== 'production';
+const ACCESS_OWNER_EMAIL = process.env.ACCESS_OWNER_EMAIL?.trim().toLowerCase();
+const ACCESS_OWNER_CODE = process.env.ACCESS_OWNER_CODE?.trim() ?? '';
+const ACCESS_ADMIN_ID = process.env.ACCESS_ADMIN_ID?.trim();
 const REGISTRATION_CODE = process.env.REGISTRATION_CODE?.trim() ?? '';
 
 function codeMatches(given: string): boolean {
@@ -136,11 +165,60 @@ async function logAudit(
   );
 }
 
+function deny(res: express.Response, status = 403): false {
+  res.status(status).json({ error: status === 404 ? 'Record not found.' : 'You do not have permission for this action.' });
+  return false;
+}
+
+function boardList(input: unknown): OrganBoard[] | null {
+  if (!Array.isArray(input) || !input.every((board) => VALID_BOARDS.has(board))) return null;
+  return [...new Set(input)] as OrganBoard[];
+}
+
+async function clinicianById(id: unknown, lock = false): Promise<Clinician | null> {
+  if (typeof id !== 'string' || id.length > 64) return null;
+  const row = await db.queryOne('SELECT * FROM clinicians WHERE id = ? AND disabled_at IS NULL' + (lock ? db.forUpdate() : ''), [id]);
+  return row ? mapClinicianRow(row) : null;
+}
+
+async function loadAccessRoster(): Promise<void> {
+  const raw = process.env.ACCESS_ROSTER_JSON;
+  if (!raw) return;
+  let roster: unknown;
+  try { roster = JSON.parse(raw); }
+  catch { throw new Error('Invalid access roster configuration'); }
+  if (!Array.isArray(roster) || (!ACCESS_ADMIN_ID && !ACCESS_OWNER_EMAIL)) throw new Error('Invalid access roster configuration');
+  const admin = ACCESS_ADMIN_ID ? await clinicianById(ACCESS_ADMIN_ID) : null;
+  if (ACCESS_ADMIN_ID && !admin) throw new Error('Access administrator could not be found');
+  const actor = admin ?? { id: 'access-bootstrap', fullName: 'Access roster', specialty: 'MDT Coordinator' as const };
+  await db.transaction(async () => {
+    const seen = new Set<string>();
+    for (const entry of roster) {
+      const boards = boardList(entry?.boards);
+      const id = entry?.id;
+      if (typeof id !== 'string' || seen.has(id) || !boards?.length || !VALID_ROLES.has(entry.specialty)
+        || typeof entry.chair !== 'boolean' || (entry.chair && entry.specialty === 'MDT Coordinator') || !await clinicianById(id, true)) {
+        throw new Error('Invalid access roster entry');
+      }
+      seen.add(id);
+      const row = await db.queryOne('SELECT access_json FROM clinicians WHERE id = ?', [id]);
+      if (row?.access_json != null) continue;
+      await db.execute('UPDATE clinicians SET specialty = ?, access_json = ? WHERE id = ?', [
+        entry.specialty, JSON.stringify({ approved: true, boards, chair: entry.chair }), id,
+      ]);
+      await revokeAllSessions(id);
+      await logAudit(actor, 'ACCESS_ROSTER_IMPORTED', 'clinician', id, 'Applied approved role and board memberships.');
+    }
+  });
+}
+
 async function bootstrap(): Promise<void> {
   await db.init();
+  await loadAccessRoster();
 
   const app = express();
   app.disable('x-powered-by');
+  app.enable('case sensitive routing');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -159,6 +237,28 @@ async function bootstrap(): Promise<void> {
   app.use('/api/ai/dicom-assist', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '1mb' }));
 
+  app.use('/api', async (req: AuthenticatedRequest, res, next) => {
+    if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+    await requireAuth(req, res, () => {
+      void (async () => {
+        const actor = req.clinician!;
+        if (!actor.accessApproved && !(actor.isAccessAdmin && ['/audit', '/system/status'].includes(req.path))) return deny(res);
+        const caseMatch = req.path.match(/^\/cases\/([^/]+)/);
+        const aiCase = req.path.startsWith('/ai/') ? String(req.body?.caseId ?? '') : null;
+        if (caseMatch || aiCase !== null) {
+          const patientCase = await loadCase(caseMatch ? decodeURIComponent(caseMatch[1]) : aiCase!);
+          if (!patientCase || !canReadCase(actor, patientCase)) return deny(res, 404);
+        }
+        const meetingMatch = req.path.match(/^\/meetings\/([^/]+)/);
+        if (meetingMatch) {
+          const meeting = await loadMeeting(decodeURIComponent(meetingMatch[1]));
+          if (!meeting || !await canSeeMeeting(actor, meeting)) return deny(res, 404);
+        }
+        next();
+      })().catch((err) => err instanceof URIError ? deny(res, 404) : fail(res, err, 'Access check failed'));
+    });
+  });
+
   // Public liveness probe for the host / uptime monitors. It reveals nothing beyond up or down.
   app.get('/api/health', async (_req, res) => {
     try {
@@ -171,8 +271,9 @@ async function bootstrap(): Promise<void> {
   });
 
   // --- Health & Hostinger MySQL / SQLite System Status ---
-  app.get('/api/system/status', requireAuth, async (_req, res) => {
+  app.get('/api/system/status', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
+      if (!req.clinician!.isAccessAdmin) return deny(res);
       const info = await db.getSystemInfo();
       res.json({
         ...info,
@@ -186,13 +287,20 @@ async function bootstrap(): Promise<void> {
   // --- Clinician Auth Routes ---
   // Public: tells the sign-in screen which options this server allows.
   app.get('/api/auth/config', (_req, res) => {
-    res.json({ demoMode: DEMO_MODE, registrationOpen: DEMO_MODE || REGISTRATION_CODE.length > 0 });
+    res.json({ demoMode: DEMO_MODE, registrationOpen: DEMO_MODE || REGISTRATION_CODE.length > 0 || Boolean(ACCESS_OWNER_EMAIL && ACCESS_OWNER_CODE.length >= 32) });
   });
 
-  app.get('/api/auth/clinicians', requireAuth, async (_req, res) => {
+  app.get('/api/auth/clinicians', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const rows = await db.query('SELECT * FROM clinicians ORDER BY is_chair DESC, full_name ASC');
-      res.json({ clinicians: rows.map(mapClinicianRow) });
+      const actor = req.clinician!;
+      const clinicians = rows.map(mapClinicianRow).flatMap((candidate) => {
+        if (actor.isAccessAdmin || actor.id === candidate.id) return [candidate];
+        if (!actor.accessApproved || candidate.disabledAt || !candidate.accessApproved) return [];
+        const boards = candidate.boards.filter((board) => actor.boards.includes(board));
+        return boards.length ? [{ ...candidate, boards, email: '', isAccessAdmin: false }] : [];
+      });
+      res.json({ clinicians });
     } catch (err) {
       fail(res, err, 'Failed to load clinicians');
     }
@@ -249,7 +357,17 @@ async function bootstrap(): Promise<void> {
       const password = String(req.body?.password ?? '');
       const specialty = String(req.body?.specialty ?? '') as SpecialtyRole;
       const title = String(req.body?.title ?? 'Attending Specialist').trim();
-      if (!DEMO_MODE) {
+      const ownerRegistration = Boolean(ACCESS_OWNER_EMAIL && email === ACCESS_OWNER_EMAIL);
+      if (ownerRegistration) {
+        const lock = 'owner-enrolment';
+        if (isLocked(lock)) return res.status(429).json({ error: 'Try again in 15 minutes.' });
+        const supplied = Buffer.from(String(req.body?.registrationCode ?? ''));
+        const ownerCode = Buffer.from(ACCESS_OWNER_CODE);
+        if (ownerCode.length < 32 || supplied.length !== ownerCode.length || !crypto.timingSafeEqual(supplied, ownerCode)) {
+          recordFailure(lock);
+          return deny(res);
+        }
+      } else if (!DEMO_MODE) {
         if (!REGISTRATION_CODE) {
           res.status(403).json({ error: 'Registration is closed on this server. Ask your administrator for an account.' });
           return;
@@ -284,6 +402,30 @@ async function bootstrap(): Promise<void> {
       }
 
       const existing = await db.queryOne('SELECT id FROM clinicians WHERE LOWER(email) = ?', [email]);
+      if (ownerRegistration) {
+        const id = await db.transaction(async () => {
+          const account = await db.queryOne('SELECT * FROM clinicians WHERE email = ?' + db.forUpdate(), [email]);
+          if (JSON.parse(String(account?.access_json || '{}')).owner === true) return null;
+          const ownerId = account ? String(account.id) : `clin-${crypto.randomUUID()}`;
+          const accessJson = JSON.stringify({ owner: true, approved: false, boards: [], chair: false });
+          if (account) {
+            await db.execute('UPDATE clinicians SET full_name = ?, password_hash = ?, disabled_at = NULL, access_json = ? WHERE id = ?',
+              [fullName, hashPassword(password), accessJson, ownerId]);
+            await revokeAllSessions(ownerId);
+          } else {
+            await db.execute(`INSERT INTO clinicians (id, full_name, email, password_hash, specialty, title, institution, is_chair, created_at, access_json)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [ownerId, fullName, email, hashPassword(password), specialty, title,
+              'Regional Comprehensive Cancer Center', 0, new Date().toISOString(), accessJson]);
+          }
+          await logAudit((await clinicianById(ownerId))!, 'ACCESS_OWNER_ENROLLED', 'clinician', ownerId, 'Enrolled the configured access administrator.');
+          return ownerId;
+        });
+        if (!id) return res.status(409).json({ error: 'This administrator account is already enrolled. Sign in to continue.' });
+        boardHub.disconnectClinician(id);
+        const clinician = (await clinicianById(id))!;
+        const session = await createSession(clinician);
+        return res.status(201).json({ token: session.token, clinician });
+      }
       if (existing) {
         res.status(409).json({ error: 'A clinician account with that email already exists.' });
         return;
@@ -350,6 +492,7 @@ async function bootstrap(): Promise<void> {
   app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       await revokeSession(req.sessionToken);
+      boardHub.recheckAccess();
       res.json({ ok: true });
     } catch (err) {
       fail(res, err, 'Sign-out failed');
@@ -393,6 +536,7 @@ async function bootstrap(): Promise<void> {
         clinician.id,
       ]);
       await revokeOtherSessions(clinician.id, req.sessionToken!);
+      boardHub.recheckAccess();
       await logAudit(clinician, 'PASSWORD_CHANGED', 'clinician', clinician.id, 'Changed account password; other sessions signed out.');
       res.json({ ok: true });
     } catch (err) {
@@ -406,8 +550,8 @@ async function bootstrap(): Promise<void> {
     req: AuthenticatedRequest,
     res: express.Response,
   ): Promise<Record<string, unknown> | null> {
-    if (!req.clinician!.isChair) {
-      res.status(403).json({ error: 'Only a board chair can manage clinician accounts.' });
+    if (!req.clinician!.isAccessAdmin) {
+      res.status(403).json({ error: 'Only an access administrator can manage clinician accounts.' });
       return null;
     }
     if (req.params.id === req.clinician!.id) {
@@ -415,7 +559,14 @@ async function bootstrap(): Promise<void> {
       return null;
     }
     const row = await db.queryOne<Record<string, unknown>>('SELECT * FROM clinicians WHERE id = ?', [req.params.id]);
-    if (!row) res.status(404).json({ error: 'Clinician not found.' });
+    if (!row) {
+      res.status(404).json({ error: 'Clinician not found.' });
+      return null;
+    }
+    if (mapClinicianRow(row).isAccessAdmin) {
+      deny(res);
+      return null;
+    }
     return row;
   }
 
@@ -429,6 +580,7 @@ async function bootstrap(): Promise<void> {
         String(target.id),
       ]);
       await revokeAllSessions(String(target.id));
+      boardHub.disconnectClinician(String(target.id));
       clearFailures(`login:${String(target.email).toLowerCase()}`);
       await logAudit(req.clinician!, 'PASSWORD_RESET', 'clinician', String(target.id), `Reset the password for ${String(target.full_name)}; their sessions were ended.`);
       res.json({ temporaryPassword });
@@ -446,7 +598,10 @@ async function bootstrap(): Promise<void> {
           deactivate ? new Date().toISOString() : null,
           String(target.id),
         ]);
-        if (deactivate) await revokeAllSessions(String(target.id));
+        if (deactivate) {
+          await revokeAllSessions(String(target.id));
+          boardHub.disconnectClinician(String(target.id));
+        }
         await logAudit(
           req.clinician!,
           deactivate ? 'CLINICIAN_DEACTIVATED' : 'CLINICIAN_REACTIVATED',
@@ -464,13 +619,42 @@ async function bootstrap(): Promise<void> {
 
   // --- Patient Cases CRUD ---
   // Archived cases are hidden from the registry; ?archived=1 lists only those.
-  app.get('/api/cases', requireAuth, async (req, res) => {
+  app.patch('/api/auth/clinicians/:id/access', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.clinician!.isAccessAdmin) return deny(res);
+      const boards = boardList(req.body?.boards);
+      const { specialty, approved, chair } = req.body ?? {};
+      if (!boards || !VALID_ROLES.has(specialty) || typeof approved !== 'boolean' || typeof chair !== 'boolean'
+        || (approved && !boards.length) || (chair && (!approved || specialty === 'MDT Coordinator'))) {
+        return res.status(400).json({ error: 'Choose a verified specialty and valid board access.' });
+      }
+      const clinician = await db.transaction(async () => {
+        const row = await db.queryOne('SELECT * FROM clinicians WHERE id = ?' + db.forUpdate(), [req.params.id]);
+        if (!row) return null;
+        const currentAccess = JSON.parse(String(row.access_json || '{}'));
+        const access = { owner: currentAccess.owner === true, approved, boards: approved ? boards : [], chair: approved && chair };
+        const accessJson = JSON.stringify(access);
+        await db.execute('UPDATE clinicians SET specialty = ?, access_json = ? WHERE id = ?', [specialty, accessJson, req.params.id]);
+        await revokeAllSessions(req.params.id);
+        await logAudit(req.clinician!, 'CLINICIAN_ACCESS_UPDATED', 'clinician', req.params.id,
+          JSON.stringify({ previousSpecialty: row.specialty, previousAccess: row.access_json, specialty, ...access }));
+        return mapClinicianRow({ ...row, specialty, access_json: accessJson });
+      });
+      if (!clinician) return deny(res, 404);
+      boardHub.disconnectClinician(clinician.id);
+      res.json({ clinician });
+    } catch (err) {
+      fail(res, err, 'Failed to update account access');
+    }
+  });
+
+  app.get('/api/cases', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const archivedClause = req.query.archived === '1' ? 'NOT NULL' : 'NULL';
       const rows = await db.query(
         `SELECT * FROM patient_cases WHERE archived_at IS ${archivedClause} ORDER BY updated_at DESC`,
       );
-      res.json({ cases: rows.map(mapCaseRow) });
+      res.json({ cases: rows.map(mapCaseRow).filter((patientCase) => canReadCase(req.clinician!, patientCase)) });
     } catch (err) {
       fail(res, err, 'Failed to load cases');
     }
@@ -490,14 +674,11 @@ async function bootstrap(): Promise<void> {
         'SELECT * FROM imaging_annotations WHERE case_id = ? ORDER BY created_at DESC',
         [req.params.id],
       );
-      const votes = await db.query(
-        'SELECT * FROM consensus_votes WHERE case_id = ? ORDER BY created_at DESC',
-        [req.params.id],
-      );
+      const votes = await allCaseVotes(req.params.id);
       res.json({
         patientCase: mapCaseRow(row),
         annotations: annotations.map(mapAnnotationRow),
-        votes: votes.map(mapVoteRow),
+        votes,
       });
     } catch (err) {
       fail(res, err, 'Failed to load case');
@@ -554,6 +735,11 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
+      if (!managesBoard(req.clinician!, organBoard)) return deny(res);
+      const lead = await clinicianById(req.body?.leadClinicianId);
+      if (!lead || !isSpecialist(lead) || !lead.boards.includes(organBoard)) {
+        return res.status(400).json({ error: 'Choose a case lead from this board.' });
+      }
       const dup = await db.queryOne('SELECT id FROM patient_cases WHERE mrn = ?', [mrn]);
       if (dup) {
         res.status(409).json({ error: `A patient case with MRN "${mrn}" already exists.` });
@@ -608,7 +794,7 @@ async function bootstrap(): Promise<void> {
           ecog,
           urgency,
           'Intake',
-          req.clinician!.id,
+          lead.id,
           clinicalSummary,
           JSON.stringify([]),
           JSON.stringify([]),
@@ -642,94 +828,97 @@ async function bootstrap(): Promise<void> {
 
   app.patch('/api/cases/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const existing = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM patient_cases WHERE id = ?',
-        [req.params.id],
-      );
-      if (!existing) {
-        res.status(404).json({ error: 'Patient case not found.' });
-        return;
+      const actor = req.clinician!;
+      const changes = req.body;
+      if (!isPlainObject(changes)) return res.status(400).json({ error: 'Provide case updates.' });
+      await db.transaction(async () => {
+        const current = await loadCase(req.params.id, true);
+        if (!current || !canReadCase(actor, current)) return deny(res, 404);
+        if (current.archivedAt || current.consensus) return res.status(409).json({ error: 'This case is read-only.' });
+        const coordinator = managesBoard(actor, current.organBoard);
+        const lead = leadsCase(actor, current);
+        const specialist = isSpecialist(actor);
+        const ownContribution = current.contributions[actor.specialty];
+        const revisions = current.sectionRevisions;
+        const sections = [
+          { enabled: coordinator, fields: ['urgency', 'leadClinicianId', 'referredBoards'], revision: revisions.intake },
+          { enabled: lead, fields: ['tnmT', 'tnmN', 'tnmM', 'stageGroup', 'clinicalSummary'], revision: revisions.lead },
+          { enabled: specialist, fields: ['contribution'], revision: ownContribution?.revision ?? ownContribution?.updatedAt ?? null },
+          { enabled: actor.specialty === 'Medical Oncology', fields: ['ecog', 'treatmentHistory'], revision: revisions.treatment },
+          { enabled: actor.specialty === 'Molecular Pathology', fields: ['pathology', 'genomics'], revision: revisions.lab },
+        ];
+        const keys = Object.keys(changes).filter((key) => key !== 'revision');
+        const section = sections.find((entry) => entry.enabled && keys.every((key) => entry.fields.includes(key)));
+        if (!keys.length || !section) return deny(res);
+        if (section.revision !== changes.revision) {
+          return res.status(409).json({ error: 'This section changed. Reload the case and apply your edits again.' });
+        }
+        const fields: string[] = [];
+        const values: (string | number)[] = [];
+        const set = (column: string, value: string | number) => { fields.push(column + ' = ?'); values.push(value); };
+        const now = new Date().toISOString();
+        if ('contribution' in changes) {
+          const input = changes.contribution;
+          if (!isPlainObject(input) || typeof input.findings !== 'string' || typeof input.recommendation !== 'string'
+            || input.findings.length > 4000 || input.recommendation.length > 4000) {
+            return res.status(400).json({ error: 'Enter findings and a recommendation of up to 4,000 characters each.' });
+          }
+          set('contributions_json', JSON.stringify({ ...current.contributions, [actor.specialty]: {
+            findings: input.findings.trim(), recommendation: input.recommendation.trim(), authorId: actor.id, updatedAt: now, revision: crypto.randomUUID(),
+          } }));
+        }
+        if ('leadClinicianId' in changes) {
+          const nextLead = await clinicianById(changes.leadClinicianId);
+          if (!nextLead || !isSpecialist(nextLead) || !nextLead.boards.includes(current.organBoard)) {
+            return res.status(400).json({ error: 'Choose an eligible case lead from the owning board.' });
+          }
+          set('lead_clinician_id', nextLead.id);
+        }
+        if ('referredBoards' in changes) {
+          const boards = boardList(changes.referredBoards);
+          const unmanaged = current.referredBoards.filter((board) => !actor.boards.includes(board));
+          if (!boards || boards.some((board) => board === current.organBoard || (!actor.boards.includes(board) && !unmanaged.includes(board)))
+            || unmanaged.some((board) => !boards.includes(board))) return deny(res);
+          set('referrals_json', JSON.stringify(boards));
+        }
+        if ('urgency' in changes) {
+          if (!VALID_URGENCIES.has(changes.urgency as CaseUrgency)) return res.status(400).json({ error: 'Choose a valid urgency.' });
+          set('urgency', String(changes.urgency));
+        }
+        if ('ecog' in changes) {
+          if (!Number.isInteger(changes.ecog) || Number(changes.ecog) < 0 || Number(changes.ecog) > 4) {
+            return res.status(400).json({ error: 'ECOG must be a whole number from 0 to 4.' });
+          }
+          set('ecog', Number(changes.ecog));
+        }
+        for (const [key, column, limit] of [
+          ['tnmT', 'tnm_t', 16], ['tnmN', 'tnm_n', 16], ['tnmM', 'tnm_m', 16],
+          ['stageGroup', 'stage_group', 32], ['clinicalSummary', 'clinical_summary', 20000],
+        ] as const) {
+          if (!(key in changes)) continue;
+          const value = changes[key];
+          if (typeof value !== 'string' || value.length > limit) return res.status(400).json({ error: 'One or more clinical fields exceed their limits.' });
+          set(column, value.trim());
+        }
+        if (!('stageGroup' in changes) && ['tnmT', 'tnmN', 'tnmM'].some((key) => key in changes)) {
+          set('stage_group', deriveStageGroup(String(changes.tnmT ?? current.tnmT), String(changes.tnmN ?? current.tnmN), String(changes.tnmM ?? current.tnmM)));
+        }
+        for (const [key, column] of [['pathology', 'pathology_json'], ['genomics', 'genomics_json'], ['treatmentHistory', 'treatment_history_json']] as const) {
+          if (!(key in changes)) continue;
+          const input = changes[key];
+          if (!structuredCaseData(key, input) || Buffer.byteLength(JSON.stringify(input), 'utf8') > 60000) {
+            return res.status(400).json({ error: 'Enter valid structured clinical data.' });
+          }
+          set(column, JSON.stringify(input));
+          if (key === 'pathology' && isPlainObject(input) && typeof input.histology === 'string') set('histology', input.histology.slice(0, 255));
+        }
+        await db.execute(`UPDATE patient_cases SET ${fields.join(', ')}, updated_at = ? WHERE id = ?`, [...values, now, current.id]);
+        await logAudit(actor, 'CASE_UPDATED', 'patient_case', current.id, `Updated ${keys.join(', ')}.`);
+      });
+      if (!res.headersSent) {
+        if ('referredBoards' in changes) boardHub.recheckAccess(true);
+        res.json({ patientCase: await loadCase(req.params.id) });
       }
-
-      const current = mapCaseRow(existing);
-      const tnmT = req.body?.tnmT !== undefined ? String(req.body.tnmT).trim() : current.tnmT;
-      const tnmN = req.body?.tnmN !== undefined ? String(req.body.tnmN).trim() : current.tnmN;
-      const tnmM = req.body?.tnmM !== undefined ? String(req.body.tnmM).trim() : current.tnmM;
-      // Editing T, N or M without naming a stage group re-derives it, so the two can never disagree.
-      const tnmChanged = tnmT !== current.tnmT || tnmN !== current.tnmN || tnmM !== current.tnmM;
-      const stageGroup =
-        req.body?.stageGroup !== undefined
-          ? String(req.body.stageGroup).trim()
-          : tnmChanged
-            ? deriveStageGroup(tnmT, tnmN, tnmM)
-            : current.stageGroup;
-      const status =
-        req.body?.status && VALID_STATUSES.has(req.body.status) ? req.body.status : current.status;
-      const urgency =
-        req.body?.urgency && VALID_URGENCIES.has(req.body.urgency)
-          ? req.body.urgency
-          : current.urgency;
-      const ecog = req.body?.ecog !== undefined ? Number(req.body.ecog) : current.ecog;
-      const clinicalSummary =
-        req.body?.clinicalSummary !== undefined
-          ? String(req.body.clinicalSummary).trim()
-          : current.clinicalSummary;
-      const pathology = req.body?.pathology ?? current.pathology;
-      const genomics = req.body?.genomics ?? current.genomics;
-      const now = new Date().toISOString();
-
-      if (
-        !Number.isInteger(ecog) ||
-        ecog < 0 ||
-        ecog > 4 ||
-        !isPlainObject(pathology) ||
-        !isPlainObject(genomics) ||
-        [tnmT, tnmN, tnmM].some((v) => v.length > 16) ||
-        stageGroup.length > 32 ||
-        clinicalSummary.length > 20000
-      ) {
-        res.status(400).json({ error: 'ECOG must be 0 to 4, pathology and genomics must be objects, and staging fields must fit their length limits.' });
-        return;
-      }
-      if (current.archivedAt) {
-        res.status(409).json({ error: 'This case is archived. Restore it before editing.' });
-        return;
-      }
-
-      await db.execute(
-        `UPDATE patient_cases
-         SET tnm_t = ?, tnm_n = ?, tnm_m = ?, stage_group = ?, status = ?, urgency = ?,
-             ecog = ?, clinical_summary = ?, pathology_json = ?, genomics_json = ?, updated_at = ?
-         WHERE id = ?`,
-        [
-          tnmT,
-          tnmN,
-          tnmM,
-          stageGroup,
-          status,
-          urgency,
-          ecog,
-          clinicalSummary,
-          JSON.stringify(pathology),
-          JSON.stringify(genomics),
-          now,
-          req.params.id,
-        ],
-      );
-
-      await logAudit(
-        req.clinician!,
-        'CASE_UPDATED',
-        'patient_case',
-        req.params.id,
-        `Updated clinical staging/status on ${current.mrn} (${tnmT} ${tnmN} ${tnmM}, ${status}).`,
-      );
-
-      const updated = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM patient_cases WHERE id = ?',
-        [req.params.id],
-      );
-      res.json({ patientCase: mapCaseRow(updated!) });
     } catch (err) {
       fail(res, err, 'Failed to update case');
     }
@@ -748,10 +937,7 @@ async function bootstrap(): Promise<void> {
           return;
         }
         const current = mapCaseRow(row);
-        if (!req.clinician!.isChair && current.leadClinicianId !== req.clinician!.id) {
-          res.status(403).json({ error: `Only the lead clinician or a board chair can ${verb} this case.` });
-          return;
-        }
+        if (!managesBoard(req.clinician!, current.organBoard)) return deny(res);
         const now = new Date().toISOString();
         await db.execute('UPDATE patient_cases SET archived_at = ?, updated_at = ? WHERE id = ?', [
           archive ? now : null,
@@ -792,6 +978,7 @@ async function bootstrap(): Promise<void> {
   app.post('/api/cases/:id/annotations', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const caseId = req.params.id;
+      if (!isRadiologist(req.clinician!)) return deny(res);
       const label = String(req.body?.label ?? '').trim();
       const seriesId = String(req.body?.seriesId ?? 'SER-01').trim();
       const sliceIndex = Number(req.body?.sliceIndex ?? 0);
@@ -828,8 +1015,8 @@ async function bootstrap(): Promise<void> {
       await db.execute(
         `INSERT INTO imaging_annotations (
           id, case_id, series_id, slice_index, label, lesion_type,
-          x1, y1, x2, y2, length_mm, mean_hu, author_name, author_specialty, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          x1, y1, x2, y2, length_mm, mean_hu, author_name, author_specialty, created_at, author_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           caseId,
@@ -846,6 +1033,7 @@ async function bootstrap(): Promise<void> {
           req.clinician!.fullName,
           req.clinician!.specialty,
           now,
+          req.clinician!.id,
         ],
       );
 
@@ -873,8 +1061,12 @@ async function bootstrap(): Promise<void> {
   app.delete('/api/annotations/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       // Idempotent: deleting an already-removed measurement succeeds, but only a real removal is audited.
-      const found = await db.queryOne('SELECT id FROM imaging_annotations WHERE id = ?', [req.params.id]);
+      const found = await db.queryOne('SELECT case_id, author_id FROM imaging_annotations WHERE id = ?', [req.params.id]);
       if (found) {
+        const patientCase = await loadCase(String(found.case_id));
+        if (!patientCase || !canReadCase(req.clinician!, patientCase)) return deny(res, 404);
+        if (!isRadiologist(req.clinician!) || found.author_id !== req.clinician!.id) return deny(res);
+        if (patientCase.archivedAt || patientCase.consensus) return res.status(409).json({ error: 'This case is read-only.' });
         await db.execute('DELETE FROM imaging_annotations WHERE id = ?', [req.params.id]);
         await logAudit(
           req.clinician!,
@@ -943,6 +1135,7 @@ async function bootstrap(): Promise<void> {
     async (req: AuthenticatedRequest, res) => {
       try {
         const caseId = req.params.id;
+        if (!isRadiologist(req.clinician!)) return deny(res);
         const body: unknown = req.body;
         if (!Buffer.isBuffer(body) || body.length < 132 || body.toString('latin1', 128, 132) !== 'DICM') {
           res.status(400).json({ error: 'The file is not a DICOM Part 10 (.dcm) file.' });
@@ -1021,6 +1214,8 @@ async function bootstrap(): Promise<void> {
         res.status(404).json({ error: 'DICOM file not found.' });
         return;
       }
+      const patientCase = await loadCase(String(row.case_id));
+      if (!patientCase || !canReadCase(req.clinician!, patientCase)) return deny(res, 404);
       await auditDicomView(req.clinician!, String(row.case_id));
       res.setHeader('Content-Type', 'application/dicom');
       res.setHeader('Content-Disposition', `attachment; filename="${String(row.filename).replace(/"/g, '')}"`);
@@ -1042,10 +1237,8 @@ async function bootstrap(): Promise<void> {
         return;
       }
       const current = mapCaseRow(row);
-      if (!req.clinician!.isChair && current.leadClinicianId !== req.clinician!.id) {
-        res.status(403).json({ error: 'Only the lead clinician or a board chair can delete stored imaging.' });
-        return;
-      }
+      if (!isRadiologist(req.clinician!) || !req.clinician!.boards.includes(current.organBoard)) return deny(res);
+      if (current.archivedAt || current.consensus) return res.status(409).json({ error: 'This case is read-only.' });
       const count = await db.queryOne<{ total: number }>(
         'SELECT COUNT(*) AS total FROM dicom_files WHERE case_id = ?',
         [current.id],
@@ -1065,13 +1258,58 @@ async function bootstrap(): Promise<void> {
   });
 
   // --- Tumour Board Meetings & Scheduler ---
-  app.get('/api/meetings', requireAuth, async (req, res) => {
+  async function canSeeMeeting(actor: Clinician, meeting: MdtMeeting): Promise<boolean> {
+    if (readMeeting(actor, meeting)) return true;
+    if (!isCoordinator(actor) || meeting.organBoard !== 'Multi-Organ' || meeting.participatingBoards.length || !meeting.agenda.length) return false;
+    for (const item of meeting.agenda) {
+      const patientCase = await loadCase(item.caseId);
+      if (!patientCase || !managesBoard(actor, patientCase.organBoard)) return false;
+    }
+    return true;
+  }
+
+  async function prepareMeeting(actor: Clinician, board: MdtMeeting['organBoard'], input: Record<string, unknown>) {
+    const boards = board === 'Multi-Organ' ? boardList(input.participatingBoards) : boardList([board]);
+    if (!boards?.length || (board === 'Multi-Organ' && boards.length < 2) || !boards.every((item) => managesBoard(actor, item))) return null;
+    const chair = await clinicianById(input.chairId);
+    const deputy = input.deputyId ? await clinicianById(input.deputyId) : null;
+    const eligible = (candidate: Clinician | null) => candidate && isSpecialist(candidate) && candidate.isChair
+      && boards.every((item) => candidate.boards.includes(item));
+    if (!eligible(chair) || (input.deputyId && (!eligible(deputy) || deputy!.id === chair!.id))) return null;
+    if (!Array.isArray(input.agenda) || !input.agenda.length || input.agenda.length > 200) return null;
+    const caseIds = new Set<string>();
+    const agenda: MdtMeeting['agenda'] = [];
+    for (const item of input.agenda) {
+      if (!isPlainObject(item) || typeof item.caseId !== 'string' || caseIds.has(item.caseId)) return null;
+      const patientCase = await loadCase(item.caseId, true);
+      const presenter = await clinicianById(item.presenterId);
+      const minutes = Number(item.allocatedMinutes ?? 15);
+      if (!patientCase || patientCase.archivedAt || patientCase.consensus || !canReadCase(actor, patientCase)
+        || !boards.some((board) => board === patientCase.organBoard || patientCase.referredBoards.includes(board))
+        || !canReadCase(chair!, patientCase) || (deputy && !canReadCase(deputy, patientCase))
+        || !presenter || !isRadiologist(presenter) || !canReadCase(presenter, patientCase)
+        || !presenter.boards.some((board) => boards.includes(board))
+        || !Number.isInteger(minutes) || minutes < 1 || minutes > 240) return null;
+      caseIds.add(patientCase.id);
+      agenda.push({ caseId: patientCase.id, presenterId: presenter.id, presenterName: presenter.fullName,
+        presenterSpecialty: presenter.specialty, allocatedMinutes: minutes, completed: false });
+    }
+    return { chairName: chair!.fullName, agenda, assignments: {
+      chairId: chair!.id, deputyId: deputy?.id, actingChairId: chair!.id, participatingBoards: boards,
+    } };
+  }
+
+  app.get('/api/meetings', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const archivedClause = req.query.archived === '1' ? 'NOT NULL' : 'NULL';
       const rows = await db.query(
         `SELECT * FROM mdt_meetings WHERE archived_at IS ${archivedClause} ORDER BY scheduled_start ASC`,
       );
-      res.json({ meetings: rows.map(mapMeetingRow) });
+      const meetings = [];
+      for (const meeting of rows.map(mapMeetingRow)) {
+        if (await canSeeMeeting(req.clinician!, meeting)) meetings.push(await visibleMeeting(req.clinician!, meeting));
+      }
+      res.json({ meetings });
     } catch (err) {
       fail(res, err, 'Failed to load meetings');
     }
@@ -1079,66 +1317,35 @@ async function bootstrap(): Promise<void> {
 
   app.post('/api/meetings', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
+      const actor = req.clinician!;
+      if (!isCoordinator(actor)) return deny(res);
       const title = String(req.body?.title ?? '').trim();
-      const organBoard = String(req.body?.organBoard ?? 'Multi-Organ');
+      const organBoard = req.body?.organBoard as MdtMeeting['organBoard'];
       const scheduledStart = String(req.body?.scheduledStart ?? '').trim();
       const durationMinutes = Number(req.body?.durationMinutes ?? 60);
-      const agendaCaseIds: string[] = Array.isArray(req.body?.caseIds) ? req.body.caseIds : [];
-
-      if (
-        !title ||
-        !scheduledStart ||
-        title.length > 200 ||
-        scheduledStart.length > 40 ||
-        organBoard.length > 48 ||
-        Number.isNaN(Date.parse(scheduledStart))
-      ) {
-        res.status(400).json({ error: 'Meeting title and a valid scheduled start date and time are required (title up to 200 characters).' });
-        return;
+      if (!title || title.length > 200 || scheduledStart.length > 40 || Number.isNaN(Date.parse(scheduledStart))
+        || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 240) {
+        return res.status(400).json({ error: 'Enter a valid meeting title, start time and duration.' });
       }
-
       const id = `mtg-${crypto.randomUUID().slice(0, 8)}`;
-      const now = new Date().toISOString();
-      const agenda = agendaCaseIds.map((caseId) => ({
-        caseId: String(caseId),
-        presenterName: req.clinician!.fullName,
-        presenterSpecialty: req.clinician!.specialty,
-        allocatedMinutes: 15,
-        completed: false,
-      }));
-
-      await db.execute(
-        `INSERT INTO mdt_meetings (
-          id, title, organ_board, scheduled_start, duration_minutes,
-          chair_name, room_status, agenda_json, active_case_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          title,
-          organBoard,
-          scheduledStart,
-          Math.max(15, Math.min(240, durationMinutes)),
-          req.clinician!.fullName,
-          'Scheduled',
-          JSON.stringify(agenda),
-          agenda[0]?.caseId ?? null,
-          now,
-        ],
-      );
-
-      await logAudit(
-        req.clinician!,
-        'MEETING_SCHEDULED',
-        'mdt_meeting',
-        id,
-        `Scheduled "${title}" (${organBoard}) with ${agenda.length} agenda case(s).`,
-      );
-
-      const created = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM mdt_meetings WHERE id = ?',
-        [id],
-      );
-      res.status(201).json({ meeting: mapMeetingRow(created!) });
+      const prepared = await db.transaction(async () => {
+        const prepared = await prepareMeeting(actor, organBoard, req.body);
+        if (!prepared) return false;
+        const now = new Date().toISOString();
+        await db.execute(`INSERT INTO mdt_meetings (id, title, organ_board, scheduled_start, duration_minutes,
+          chair_name, room_status, agenda_json, active_case_id, created_at, assignments_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+          id, title, organBoard, scheduledStart, durationMinutes, prepared.chairName, 'Scheduled',
+          JSON.stringify(prepared.agenda), null, now, JSON.stringify(prepared.assignments),
+        ]);
+        for (const item of prepared.agenda) {
+          await db.execute("UPDATE patient_cases SET status = 'Scheduled', updated_at = ? WHERE id = ? AND status = 'Intake'", [now, item.caseId]);
+        }
+        await logAudit(actor, 'MEETING_SCHEDULED', 'mdt_meeting', id, 'Scheduled board meeting.');
+        return true;
+      });
+      if (!prepared) return res.status(400).json({ error: 'Choose eligible boards, a chair and a radiology presenter for each agenda case.' });
+      res.status(201).json({ meeting: await loadMeeting(id) });
     } catch (err) {
       fail(res, err, 'Failed to schedule meeting');
     }
@@ -1146,45 +1353,72 @@ async function bootstrap(): Promise<void> {
 
   app.patch('/api/meetings/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const existing = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM mdt_meetings WHERE id = ?',
-        [req.params.id],
-      );
-      if (!existing) {
-        res.status(404).json({ error: 'Meeting not found.' });
-        return;
-      }
-      const current = mapMeetingRow(existing);
-      const roomStatus = req.body?.roomStatus ?? current.roomStatus;
-      const activeCaseId =
-        req.body?.activeCaseId !== undefined ? req.body.activeCaseId : current.activeCaseId;
-      const agenda = Array.isArray(req.body?.agenda) ? req.body.agenda : current.agenda;
+      const actor = req.clinician!;
+      await db.transaction(async () => {
+        const current = await loadMeeting(req.params.id, true);
+        if (!current || !await canSeeMeeting(actor, current)) return deny(res, 404);
+        const legacy = !current.chairId && current.roomStatus !== 'Completed';
+        const coordinator = managesMeeting(actor, current) || (legacy && current.organBoard === 'Multi-Organ' && !current.participatingBoards.length);
 
-      if (
-        !VALID_ROOM_STATUSES.has(roomStatus) ||
-        (activeCaseId !== null && (typeof activeCaseId !== 'string' || activeCaseId.length > 64)) ||
-        agenda.length > 200
-      ) {
-        res.status(400).json({ error: 'Room status must be Scheduled, Live or Completed, and the agenda must be a list of at most 200 items.' });
-        return;
-      }
-      if (current.archivedAt) {
-        res.status(409).json({ error: 'This meeting is archived. Restore it before editing.' });
-        return;
-      }
-
-      await db.execute(
-        'UPDATE mdt_meetings SET room_status = ?, active_case_id = ?, agenda_json = ? WHERE id = ?',
-        [roomStatus, activeCaseId, JSON.stringify(agenda), req.params.id],
-      );
-
-      const updatedRow = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM mdt_meetings WHERE id = ?',
-        [req.params.id],
-      );
-      const meeting = mapMeetingRow(updatedRow!);
-      boardHub.broadcast(`meeting:${meeting.id}`, { type: 'meeting:updated', payload: meeting });
-      res.json({ meeting });
+        const chair = isActingChair(actor, current);
+        if (!coordinator && !chair) return deny(res);
+        if (current.archivedAt || current.revision !== req.body?.revision) {
+          return res.status(409).json({ error: 'The meeting changed or is archived. Reload the schedule.' });
+        }
+        let status = req.body.roomStatus ?? current.roomStatus;
+        let agenda = current.agenda;
+        let activeCaseId = current.activeCaseId;
+        let chairName = current.chairName;
+        let assignments = { chairId: current.chairId, deputyId: current.deputyId, actingChairId: current.actingChairId, participatingBoards: current.participatingBoards };
+        if ('chairId' in req.body || 'deputyId' in req.body || 'participatingBoards' in req.body) {
+          if (!coordinator || (!legacy && (current.roomStatus !== 'Scheduled' || status !== 'Scheduled'))) return deny(res);
+          status = 'Scheduled';
+          activeCaseId = null;
+          const prepared = await prepareMeeting(actor, current.organBoard, req.body);
+          if (!prepared) return res.status(400).json({ error: 'Review the assignments and agenda.' });
+          ({ agenda, chairName, assignments } = prepared);
+        } else if (current.roomStatus === 'Scheduled' && status === 'Live') {
+          if (!coordinator) return deny(res);
+          const prepared = await prepareMeeting(actor, current.organBoard, { ...assignments, agenda });
+          if (!prepared) return res.status(409).json({ error: 'Confirm an eligible chair and presenter for every case before launching.' });
+          activeCaseId = agenda[0].caseId;
+        } else if (current.roomStatus === 'Live' && (status === 'Live' || status === 'Completed')) {
+          if (!chair) return deny(res);
+          if (req.body.handover) {
+            if (actor.id !== current.chairId || !current.deputyId || status !== 'Live') return deny(res);
+            const deputy = await clinicianById(current.deputyId);
+            if (!deputy || !isSpecialist(deputy) || !deputy.isChair || !current.participatingBoards.every((board) => deputy.boards.includes(board))) return deny(res);
+            assignments.actingChairId = deputy.id;
+          }
+          activeCaseId = status === 'Completed' ? null : req.body.activeCaseId ?? current.activeCaseId;
+          if (activeCaseId && !agenda.some((item) => item.caseId === activeCaseId)) {
+            return res.status(400).json({ error: 'Choose a case on the agenda.' });
+          }
+          if (current.activeCaseId && current.activeCaseId !== activeCaseId) {
+            agenda = agenda.map((item) => item.caseId === current.activeCaseId ? { ...item, completed: true } : item);
+          }
+        } else {
+          return res.status(409).json({ error: 'This meeting transition is unavailable.' });
+        }
+        const now = new Date().toISOString();
+        for (const item of agenda) {
+          const patientCase = await loadCase(item.caseId, true);
+          if (!patientCase || !canReadCase(actor, patientCase) || (item.caseId === activeCaseId && patientCase.archivedAt)) return deny(res);
+        }
+        await db.execute(`UPDATE mdt_meetings SET room_status = ?, active_case_id = ?, agenda_json = ?,
+          assignments_json = ?, chair_name = ?, revision = revision + 1 WHERE id = ?`,
+          [status, activeCaseId, JSON.stringify(agenda), JSON.stringify(assignments), chairName, current.id]);
+        for (const item of agenda) {
+          await db.execute("UPDATE patient_cases SET status = 'Scheduled', updated_at = ? WHERE id = ? AND status = 'Intake'", [now, item.caseId]);
+        }
+        if (activeCaseId) await db.execute("UPDATE patient_cases SET status = 'In Review', updated_at = ? WHERE id = ? AND status IN ('Intake', 'Scheduled')", [now, activeCaseId]);
+        await logAudit(actor, 'MEETING_UPDATED', 'mdt_meeting', current.id, `Updated board meeting (${status}).`);
+      });
+      if (res.headersSent) return;
+      const meeting = (await loadMeeting(req.params.id))!;
+      boardHub.clearPresenter(`meeting:${meeting.id}`);
+      void boardHub.broadcast(`meeting:${meeting.id}`, { type: 'meeting:updated', payload: meeting });
+      res.json({ meeting: await visibleMeeting(actor, meeting) });
     } catch (err) {
       fail(res, err, 'Failed to update meeting');
     }
@@ -1202,10 +1436,7 @@ async function bootstrap(): Promise<void> {
           return;
         }
         const current = mapMeetingRow(row);
-        if (!req.clinician!.isChair && current.chairName !== req.clinician!.fullName) {
-          res.status(403).json({ error: `Only the meeting chair or a board chair can ${verb} this meeting.` });
-          return;
-        }
+        if (!managesMeeting(req.clinician!, current)) return deny(res);
         if (archive && current.roomStatus === 'Live') {
           res.status(409).json({ error: 'A live meeting cannot be archived. End the session first.' });
           return;
@@ -1233,178 +1464,203 @@ async function bootstrap(): Promise<void> {
   }
 
   // --- Consensus Votes & Sign-Off ---
-  app.get('/api/cases/:id/votes', requireAuth, async (req, res) => {
+  app.get('/api/cases/:id/votes', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const rows = await db.query(
-        'SELECT * FROM consensus_votes WHERE case_id = ? ORDER BY created_at DESC',
-        [req.params.id],
-      );
-      res.json({ votes: rows.map(mapVoteRow) });
+      if (typeof req.query.meetingId === 'string') {
+        const actor = req.clinician!;
+        const patientCase = await loadCase(req.params.id);
+        const meeting = await loadMeeting(req.query.meetingId);
+        if (!patientCase || !meeting || !readMeeting(actor, meeting) || !meeting.agenda.some((item) => item.caseId === patientCase.id)) return deny(res, 404);
+        const votes = patientCase.consensus?.meetingId === meeting.id && patientCase.consensus.quorumVotes
+          ? patientCase.consensus.quorumVotes : await eligibleMeetingVotes(patientCase, meeting);
+        return res.json({ votes });
+      }
+      res.json({ votes: await allCaseVotes(req.params.id) });
     } catch (err) {
       fail(res, err, 'Failed to load votes');
     }
   });
 
+  async function activeMeetingFor(actor: Clinician, id: string, caseId: string, res: express.Response) {
+    const meeting = await loadMeeting(id, true);
+    if (!meeting || !readMeeting(actor, meeting)) { deny(res, 404); return null; }
+    if (meeting.archivedAt || meeting.roomStatus !== 'Live' || meeting.activeCaseId !== caseId
+      || !meeting.agenda.some((item) => item.caseId === caseId)) {
+      res.status(409).json({ error: 'Open the active case in a live meeting.' });
+      return null;
+    }
+    return meeting;
+  }
+
   app.post('/api/cases/:id/votes', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
+      const actor = req.clinician!;
+      if (!isSpecialist(actor)) return deny(res);
       const caseId = req.params.id;
+      const meetingId = String(req.body?.meetingId ?? '');
       const optionLabel = String(req.body?.optionLabel ?? '').trim();
       const rationale = String(req.body?.rationale ?? '').trim();
-      const meetingId = req.body?.meetingId ? String(req.body.meetingId) : null;
-
-      if (!optionLabel || optionLabel.length > 160 || rationale.length > 5000) {
-        res.status(400).json({ error: 'Please choose a treatment pathway option (up to 160 characters) and keep the rationale under 5,000 characters.' });
-        return;
+      if (!meetingId || !optionLabel || optionLabel.length > 160 || !rationale || rationale.length > 5000) {
+        return res.status(400).json({ error: 'Choose a treatment option and enter a rationale.' });
       }
-      if (!(await caseExists(caseId))) {
-        res.status(404).json({ error: 'Patient case not found or archived.' });
-        return;
-      }
-
-      const existing = await db.queryOne<{ id: string }>(
-        'SELECT id FROM consensus_votes WHERE case_id = ? AND clinician_id = ?',
-        [caseId, req.clinician!.id],
-      );
-
-      const now = new Date().toISOString();
-      if (existing) {
-        await db.execute(
-          `UPDATE consensus_votes
-           SET option_label = ?, rationale = ?, meeting_id = ?, created_at = ?
-           WHERE id = ?`,
-          [optionLabel, rationale || 'Concurs with multidisciplinary pathway.', meetingId, now, existing.id],
-        );
-      } else {
-        const id = `vote-${crypto.randomUUID().slice(0, 8)}`;
-        await db.execute(
-          `INSERT INTO consensus_votes (
-            id, case_id, meeting_id, clinician_id, clinician_name, specialty, option_label, rationale, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            id,
-            caseId,
-            meetingId,
-            req.clinician!.id,
-            req.clinician!.fullName,
-            req.clinician!.specialty,
-            optionLabel,
-            rationale || 'Concurs with multidisciplinary pathway.',
-            now,
-          ],
-        );
-      }
-
-      const allVotesRows = await db.query(
-        'SELECT * FROM consensus_votes WHERE case_id = ? ORDER BY created_at DESC',
-        [caseId],
-      );
-      const votes = allVotesRows.map(mapVoteRow);
-
-      await logAudit(
-        req.clinician!,
-        'VOTE_CAST',
-        'patient_case',
-        caseId,
-        `Cast ${req.clinician!.specialty} consensus vote: "${optionLabel}".`,
-      );
-
-      if (meetingId) {
-        boardHub.broadcast(`meeting:${meetingId}`, {
-          type: 'vote:updated',
-          payload: { caseId, votes },
-        });
-      }
-      boardHub.broadcast(`case:${caseId}`, { type: 'vote:updated', payload: { caseId, votes } });
-
+      const votes = await db.transaction(async () => {
+        const meeting = await activeMeetingFor(actor, meetingId, caseId, res);
+        if (!meeting) return;
+        const patientCase = await loadCase(caseId, true);
+        if (!patientCase || !canReadCase(actor, patientCase)) return deny(res, 404);
+        if (patientCase.archivedAt || patientCase.consensus) return res.status(409).json({ error: 'Voting is closed for this case.' });
+        const existing = await db.queryOne('SELECT id FROM meeting_case_votes WHERE case_id = ? AND meeting_id = ? AND clinician_id = ?',
+          [caseId, meetingId, actor.id]);
+        const now = new Date().toISOString();
+        if (existing) {
+          await db.execute('UPDATE meeting_case_votes SET option_label = ?, rationale = ?, specialty = ?, created_at = ? WHERE id = ?',
+            [optionLabel, rationale, actor.specialty, now, String(existing.id)]);
+        } else {
+          await db.execute(`INSERT INTO meeting_case_votes
+            (id, case_id, meeting_id, clinician_id, clinician_name, specialty, option_label, rationale, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+            `vote-${crypto.randomUUID().slice(0, 8)}`, caseId, meetingId, actor.id, actor.fullName, actor.specialty, optionLabel, rationale, now,
+          ]);
+        }
+        await logAudit(actor, 'VOTE_CAST', 'patient_case', caseId, 'Recorded a clinical vote.');
+        return eligibleMeetingVotes(patientCase, meeting);
+      });
+      if (res.headersSent) return;
+      void boardHub.broadcast(`meeting:${meetingId}`, { type: 'vote:updated', payload: { caseId, votes } });
       res.json({ votes });
     } catch (err) {
-      fail(res, err, 'Failed to cast vote');
+      fail(res, err, 'Failed to record vote');
+    }
+  });
+
+  async function allCaseVotes(caseId: string) {
+    const rows = await db.query(`SELECT * FROM consensus_votes WHERE case_id = ?
+      UNION ALL SELECT * FROM meeting_case_votes WHERE case_id = ? ORDER BY created_at DESC`, [caseId, caseId]);
+    return rows.map(mapVoteRow);
+  }
+
+  async function meetingVotes(caseId: string, meetingId: string) {
+    return (await db.query('SELECT * FROM meeting_case_votes WHERE case_id = ? AND meeting_id = ? ORDER BY created_at DESC', [caseId, meetingId])).map(mapVoteRow);
+  }
+
+  async function eligibleMeetingVotes(patientCase: PatientCase, meeting: MdtMeeting, lock = false) {
+    const votes = [];
+    for (const vote of await meetingVotes(patientCase.id, meeting.id)) {
+      const voter = await clinicianById(vote.clinicianId, lock);
+      if (voter && isSpecialist(voter) && voter.specialty === vote.specialty
+        && readMeeting(voter, meeting) && canReadCase(voter, patientCase)) votes.push(vote);
+    }
+    return votes;
+  }
+
+  app.put('/api/cases/:id/consensus-draft', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const actor = req.clinician!;
+      const caseId = req.params.id;
+      const meetingId = String(req.body?.meetingId ?? '');
+      const fields = ['primaryRecommendation', 'stagingConfirmed', 'clinicalRationale', 'clinicalTrialRecommended'] as const;
+      const input = req.body ?? {};
+      if (!fields.every((key) => typeof input[key] === 'string' && input[key].length <= 6000)
+        || !Array.isArray(input.followUpActions) || input.followUpActions.length > 30
+        || !input.followUpActions.every((item: unknown) => isPlainObject(item)
+          && VALID_ROLES.has(item.specialty as SpecialtyRole)
+          && typeof item.task === 'string' && item.task.length <= 1000
+          && typeof item.dueWindow === 'string' && item.dueWindow.length <= 160)) {
+        return res.status(400).json({ error: 'Enter a valid consensus draft.' });
+      }
+      await db.transaction(async () => {
+        const meeting = meetingId ? await loadMeeting(meetingId, true) : null;
+        const patientCase = await loadCase(caseId, true);
+        if (!patientCase || !canReadCase(actor, patientCase)) return deny(res, 404);
+        const chair = meeting && readMeeting(actor, meeting) && isActingChair(actor, meeting)
+          && meeting.roomStatus === 'Live' && meeting.activeCaseId === caseId;
+        if (!leadsCase(actor, patientCase) && !chair) return deny(res);
+        if (patientCase.archivedAt || patientCase.consensus || (patientCase.consensusDraft?.revision ?? null) !== input.revision) {
+          return res.status(409).json({ error: 'This draft changed or is read-only. Reload the case.' });
+        }
+        const draft = { ...Object.fromEntries(fields.map((key) => [key, input[key].trim()])),
+          followUpActions: input.followUpActions.map(({ specialty, task, dueWindow }: ConsensusPlan['followUpActions'][number]) => ({ specialty, task: task.trim(), dueWindow: dueWindow.trim() })),
+          revision: crypto.randomUUID(),
+        };
+        await db.execute('UPDATE patient_cases SET draft_json = ? WHERE id = ?', [JSON.stringify(draft), caseId]);
+        await logAudit(actor, 'CONSENSUS_DRAFT_UPDATED', 'patient_case', caseId, 'Saved consensus draft.');
+      });
+      if (res.headersSent) return;
+      const patientCase = await loadCase(caseId);
+      if (meetingId && await canReadRoomCase(actor, `meeting:${meetingId}`, caseId)) {
+        void boardHub.broadcast(`meeting:${meetingId}`, { type: 'case:updated', payload: { caseId, patientCase } });
+      }
+      res.json({ patientCase });
+    } catch (err) {
+      fail(res, err, 'Failed to save consensus draft');
     }
   });
 
   app.post('/api/cases/:id/consensus', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
+      const actor = req.clinician!;
       const caseId = req.params.id;
-      const primaryRecommendation = String(req.body?.primaryRecommendation ?? '').trim();
-      const stagingConfirmed = String(req.body?.stagingConfirmed ?? '').trim();
-      const clinicalRationale = String(req.body?.clinicalRationale ?? '').trim();
-      const clinicalTrialRecommended = String(
-        req.body?.clinicalTrialRecommended ?? 'Standard of care pathway',
-      ).trim();
-      const followUpActions = Array.isArray(req.body?.followUpActions)
-        ? req.body.followUpActions
-        : [];
-      const meetingId = req.body?.meetingId ? String(req.body.meetingId) : null;
-
-      if (!primaryRecommendation || !clinicalRationale) {
-        res.status(400).json({
-          error: 'Primary recommendation and clinical rationale are required for consensus sign-off.',
-        });
-        return;
-      }
-      const signable = await db.queryOne<{ lead_clinician_id: string }>(
-        'SELECT lead_clinician_id FROM patient_cases WHERE id = ? AND archived_at IS NULL',
-        [caseId],
-      );
-      if (!signable) {
-        res.status(404).json({ error: 'Patient case not found or archived.' });
-        return;
-      }
-      // Sign-off locks the plan, so it stays with the board chair or the case's lead clinician (same rule as archive).
-      if (!req.clinician!.isChair && signable.lead_clinician_id !== req.clinician!.id) {
-        res.status(403).json({ error: "Only the board chair or the case's lead clinician can sign off a consensus." });
-        return;
-      }
-
-      const now = new Date().toISOString();
-      const consensus: ConsensusPlan = {
-        primaryRecommendation,
-        stagingConfirmed: stagingConfirmed || 'Confirmed per AJCC review',
-        clinicalRationale,
-        clinicalTrialRecommended,
-        followUpActions,
-        signedOffBy: req.clinician!.fullName,
-        signedOffSpecialty: req.clinician!.specialty,
-        signedOffAt: now,
-      };
-
-      await db.execute(
-        'UPDATE patient_cases SET consensus_json = ?, status = ?, updated_at = ? WHERE id = ?',
-        [JSON.stringify(consensus), 'Consensus Reached', now, caseId],
-      );
-
-      await logAudit(
-        req.clinician!,
-        'CONSENSUS_SIGNED',
-        'patient_case',
-        caseId,
-        `Signed final MDT consensus recommendation: ${primaryRecommendation.slice(0, 120)}`,
-      );
-
-      const updatedRow = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM patient_cases WHERE id = ?',
-        [caseId],
-      );
-      const patientCase = mapCaseRow(updatedRow!);
-
-      if (meetingId) {
-        boardHub.broadcast(`meeting:${meetingId}`, {
-          type: 'consensus:signed',
-          payload: { caseId, patientCase },
-        });
-      }
-      boardHub.broadcast(`case:${caseId}`, {
-        type: 'consensus:signed',
-        payload: { caseId, patientCase },
+      const meetingId = String(req.body?.meetingId ?? '');
+      await db.transaction(async () => {
+        const meeting = await activeMeetingFor(actor, meetingId, caseId, res);
+        if (!meeting) return;
+        if (!isActingChair(actor, meeting)) return deny(res);
+        const patientCase = await loadCase(caseId, true);
+        if (!patientCase || !canReadCase(actor, patientCase)) return deny(res, 404);
+        const draft = patientCase.consensusDraft;
+        if (patientCase.archivedAt || patientCase.consensus || !draft || draft.revision !== req.body?.revision
+          || !draft.primaryRecommendation || !draft.clinicalRationale || !draft.stagingConfirmed) {
+          return res.status(409).json({ error: 'Save a current draft with the staging, treatment recommendation and rationale before signing.' });
+        }
+        const votes = await eligibleMeetingVotes(patientCase, meeting, true);
+        if (!calculateConsensusQuorum(votes).quorumMet) {
+          return res.status(409).json({ error: 'Three eligible voting specialties are required before sign-off.' });
+        }
+        const now = new Date().toISOString();
+        const { revision, ...plan } = draft;
+        const annotations = (await db.query('SELECT * FROM imaging_annotations WHERE case_id = ?', [caseId])).map(mapAnnotationRow);
+        const consensus: ConsensusPlan = { ...plan, signedOffBy: actor.fullName, signedOffSpecialty: actor.specialty, signedOffAt: now };
+        const signedPlan = JSON.stringify(consensus);
+        if (Buffer.byteLength(signedPlan, 'utf8') > 60000) return res.status(400).json({ error: 'Shorten the consensus plan before ratifying.' });
+        const signoff = { signedOffById: actor.id, meetingId, quorumVotes: votes,
+          reportText: formatConsensusReportText({ ...patientCase, consensus }, votes, annotations) };
+        await db.execute("UPDATE patient_cases SET consensus_json = ?, signoff_json = ?, status = 'Consensus Reached', updated_at = ? WHERE id = ?",
+          [signedPlan, JSON.stringify(signoff), now, caseId]);
+        await logAudit(actor, 'CONSENSUS_SIGNED', 'patient_case', caseId, `Ratified consensus in meeting ${meetingId}.`);
       });
-
+      if (res.headersSent) return;
+      const patientCase = await loadCase(caseId);
+      const event = { type: 'consensus:signed', payload: { caseId, patientCase } };
+      void boardHub.broadcast(`meeting:${meetingId}`, event);
+      void boardHub.broadcast(`case:${caseId}`, event);
       res.json({ patientCase });
     } catch (err) {
       fail(res, err, 'Failed to sign consensus');
     }
   });
 
-  // --- Secure Case & Board Room Messaging ---
+  app.post('/api/cases/:id/export', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const actor = req.clinician!;
+      const patientCase = (await loadCase(req.params.id))!;
+      const signed = patientCase.consensus;
+      const meeting = signed?.meetingId ? await loadMeeting(signed.meetingId) : null;
+      if (!leadsCase(actor, patientCase) && !managesBoard(actor, patientCase.organBoard)
+        && !(meeting && readMeeting(actor, meeting) && isActingChair(actor, meeting))
+        && signed?.signedOffById !== actor.id) return deny(res);
+      if (!signed) return res.status(409).json({ error: 'Ratify consensus before exporting.' });
+      const stored = await db.queryOne('SELECT signoff_json, consensus_json FROM patient_cases WHERE id = ?', [patientCase.id]);
+      const reportText = JSON.parse(String(stored?.signoff_json ?? stored?.consensus_json ?? '{}')).reportText;
+      const text = reportText ?? formatConsensusReportText(patientCase,
+        (await db.query('SELECT * FROM consensus_votes WHERE case_id = ?', [patientCase.id])).map(mapVoteRow),
+        (await db.query('SELECT * FROM imaging_annotations WHERE case_id = ?', [patientCase.id])).map(mapAnnotationRow));
+      await logAudit(actor, 'REPORT_EXPORTED', 'patient_case', patientCase.id, 'Exported signed consensus report.');
+      res.json({ text });
+    } catch (err) {
+      fail(res, err, 'Failed to export the signed report');
+    }
+  });
+
   app.get('/api/messages', requireAuth, async (req, res) => {
     try {
       const roomId = String(req.query.roomId ?? '').trim();
@@ -1412,11 +1668,17 @@ async function bootstrap(): Promise<void> {
         res.status(400).json({ error: 'roomId query parameter is required.' });
         return;
       }
+      const actor = (req as AuthenticatedRequest).clinician!;
+      if (!await canReadRoom(actor, roomId)) return deny(res, 404);
       const rows = await db.query(
         'SELECT * FROM case_messages WHERE room_id = ? ORDER BY created_at ASC',
         [roomId],
       );
-      res.json({ messages: rows.map(mapMessageRow) });
+      const messages = [];
+      for (const message of rows.map(mapMessageRow)) {
+        if (await canReadRoomCase(actor, roomId, message.caseId)) messages.push(message);
+      }
+      res.json({ messages });
     } catch (err) {
       fail(res, err, 'Failed to load messages');
     }
@@ -1434,6 +1696,13 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
+      const actor = req.clinician!;
+      if (!await canReadRoom(actor, roomId) || !await canReadRoomCase(actor, roomId, caseId)) return deny(res, 404);
+      const patientCase = caseId ? await loadCase(caseId) : null;
+      const meeting = roomId.startsWith('meeting:') ? await loadMeeting(roomId.slice(8)) : null;
+      if (patientCase?.archivedAt || meeting?.archivedAt || meeting?.roomStatus === 'Completed') {
+        return res.status(409).json({ error: 'This discussion is read-only.' });
+      }
       const id = `msg-${crypto.randomUUID().slice(0, 8)}`;
       const now = new Date().toISOString();
       await db.execute(
@@ -1465,11 +1734,52 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // --- Audit Trail ---
-  app.get('/api/audit', requireAuth, async (_req, res) => {
+  app.post('/api/analytics/export', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const rows = await db.query('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 80');
-      res.json({ logs: rows.map(mapAuditRow) });
+      const actor = req.clinician!;
+      if (!isCoordinator(actor)) return deny(res);
+      const { board, timeframe } = req.body ?? {};
+      if (!['30d', '90d', '6m'].includes(timeframe) || (board !== 'All' && !actor.boards.includes(board))) {
+        return res.status(400).json({ error: 'Choose a valid board and reporting window.' });
+      }
+      const cases = (await db.query('SELECT * FROM patient_cases WHERE archived_at IS NULL')).map(mapCaseRow)
+        .filter((item) => actor.boards.includes(item.organBoard) && (board === 'All' || item.organBoard === board));
+      const meetings = await Promise.all((await db.query('SELECT * FROM mdt_meetings WHERE archived_at IS NULL'))
+        .map(mapMeetingRow).filter((item) => readMeeting(actor, item)).map((item) => visibleMeeting(actor, item)));
+      const permittedBoards = board === 'All' ? actor.boards : actor.boards.filter((item) => item === board);
+      const text = formatAnalyticsCsv(buildMdtThroughputSeries(cases, meetings, board, timeframe, permittedBoards),
+        buildDiagnosisTrendsByOrgan(cases, meetings, timeframe, permittedBoards),
+        buildProcessingTimeMetrics(cases, meetings, timeframe, undefined, permittedBoards));
+      await logAudit(actor, 'ANALYTICS_EXPORTED', 'board', board, `Exported analytics for ${timeframe}.`);
+      res.json({ text });
+    } catch (err) {
+      fail(res, err, 'Failed to export clinical analytics');
+    }
+  });
+
+  // --- Audit Trail ---
+  app.get('/api/audit', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const actor = req.clinician!;
+      const logs = [];
+      if (actor.isAccessAdmin) {
+        logs.push(...(await db.query("SELECT * FROM audit_logs WHERE resource_type = 'clinician' ORDER BY created_at DESC LIMIT 80")).map(mapAuditRow));
+      }
+      if (isCoordinator(actor) || (isSpecialist(actor) && actor.isChair)) {
+        const rows = await db.query("SELECT * FROM audit_logs WHERE resource_type IN ('patient_case', 'mdt_meeting') ORDER BY created_at DESC");
+        for (const log of rows.map(mapAuditRow)) {
+          if (logs.length >= 80) break;
+          if (log.resourceType === 'patient_case') {
+            const patientCase = await loadCase(log.resourceId);
+            if (patientCase && actor.boards.includes(patientCase.organBoard)) logs.push(log);
+          } else {
+            const meeting = await loadMeeting(log.resourceId);
+            if (meeting?.participatingBoards.length && meeting.participatingBoards.every((board) => actor.boards.includes(board))) logs.push(log);
+          }
+        }
+      }
+      if (!actor.isAccessAdmin && !isCoordinator(actor) && !actor.isChair) return deny(res);
+      res.json({ logs: logs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
     } catch (err) {
       fail(res, err, 'Failed to load audit log');
     }
@@ -1492,6 +1802,7 @@ async function bootstrap(): Promise<void> {
       ).map(mapAnnotationRow);
 
       const patientCase = mapCaseRow(caseRow);
+      if (!isSpecialist(req.clinician!)) return deny(res);
       const result = await synthesizeCaseClinicalSupport(patientCase, annotations);
 
       await logAudit(
@@ -1531,6 +1842,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const patientCase = mapCaseRow(caseRow);
+      if (!isRadiologist(req.clinician!)) return deny(res);
       const impression = await analyzeDicomSliceSnapshot(patientCase, snapshotBase64, sliceMeta);
 
       await logAudit(
@@ -1561,17 +1873,18 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
-      const votes = (
-        await db.query('SELECT * FROM consensus_votes WHERE case_id = ?', [caseId])
-      ).map(mapVoteRow);
-      const messages = (
-        await db.query('SELECT * FROM case_messages WHERE room_id = ? OR case_id = ? ORDER BY created_at ASC', [
-          roomId,
-          caseId,
-        ])
-      ).map(mapMessageRow);
-
+      const actor = req.clinician!;
       const patientCase = mapCaseRow(caseRow);
+      if (!await canReadRoomCase(actor, roomId, caseId)) return deny(res, 404);
+      const meeting = roomId.startsWith('meeting:') ? await loadMeeting(roomId.slice(8)) : null;
+      if (!leadsCase(actor, patientCase) && !(meeting && isActingChair(actor, meeting) && meeting.activeCaseId === caseId && meeting.roomStatus === 'Live')) return deny(res);
+      const messages = [];
+      const rows = await db.query('SELECT * FROM case_messages WHERE case_id = ? AND room_id IN (?, ?) ORDER BY created_at ASC',
+        [caseId, roomId, `case:${caseId}`]);
+      for (const message of rows.map(mapMessageRow)) {
+        if (await canReadRoomCase(actor, message.roomId, caseId)) messages.push(message);
+      }
+      const votes = meeting ? await eligibleMeetingVotes(patientCase, meeting) : await allCaseVotes(caseId);
       const minutes = await draftConsensusMinutes(patientCase, votes, messages);
 
       await logAudit(
@@ -1612,6 +1925,7 @@ async function bootstrap(): Promise<void> {
       const annotations = (
         await db.query('SELECT * FROM imaging_annotations WHERE case_id = ?', [caseId])
       ).map(mapAnnotationRow);
+      if (!isSpecialist(req.clinician!)) return deny(res);
       const answer = await answerCaseQuestion(mapCaseRow(caseRow), annotations, question, history);
       res.json({ answer });
     } catch (err) {

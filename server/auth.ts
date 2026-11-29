@@ -120,6 +120,7 @@ export async function requireAuth(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  if (req.clinician && req.sessionToken) return next();
   try {
     const session = await getSession(extractBearerToken(req));
     if (!session) {

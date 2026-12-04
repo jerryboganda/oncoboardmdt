@@ -1433,7 +1433,7 @@ export function mapMeetingRow(row: Record<string, unknown>): MdtMeeting {
     scheduledStart: String(row.scheduled_start),
     durationMinutes: Number(row.duration_minutes),
     chairName: String(row.chair_name),
-    participatingBoards: row.organ_board === 'Multi-Organ' ? [] : [row.organ_board],
+    participatingBoards: row.organ_board === 'Multi-Organ' ? ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'] : [row.organ_board],
     ...JSON.parse(String(row.assignments_json || '{}')),
     revision: Number(row.revision ?? 0),
     roomStatus: String(row.room_status) as MdtMeeting['roomStatus'],

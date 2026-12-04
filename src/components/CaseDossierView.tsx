@@ -47,6 +47,9 @@ export function CaseDossierView({
 }: CaseDossierViewProps) {
   const { pushToast } = useToast();
   const [activeTab, setActiveTab] = useState<DossierTab>(isRadiologist(clinician) ? 'dicom' : clinician.specialty === 'Molecular Pathology' ? 'pathology' : 'overview');
+  useEffect(() => {
+    setActiveTab(isRadiologist(clinician) ? 'dicom' : clinician.specialty === 'Molecular Pathology' ? 'pathology' : 'overview');
+  }, [caseId, clinician.id, clinician.specialty]);
   const [patientCase, setPatientCase] = useState<PatientCase | null>(null);
   const [annotations, setAnnotations] = useState<ImagingAnnotation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -391,31 +394,43 @@ export function CaseDossierView({
 
             <section className="rounded-lg bg-panel border border-hairline p-5 space-y-3">
               <h3 className="font-display text-sm font-semibold text-ink">
-                Diagnostic Quick Jump
+                {clinician.specialty} Quick Actions
               </h3>
               <div className="space-y-2">
                 <button
                   type="button"
                   onClick={() => setActiveTab('dicom')}
-                  className="w-full px-3.5 py-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-left text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between"
+                  className={`w-full px-3.5 py-2.5 rounded-md text-left text-xs flex items-center justify-between transition-colors ${
+                    isRadiologist(clinician)
+                      ? 'bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 font-semibold'
+                      : 'border border-slate-200 dark:border-slate-700 font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <span>Open DICOM CT/MRI Viewer</span>
-                  <span className="font-mono text-slate-500">{annotations.length} ROIs</span>
+                  <span>{isRadiologist(clinician) ? 'Review DICOM & Record RECIST' : 'Open DICOM CT/MRI Viewer'}</span>
+                  <span className={`font-mono ${isRadiologist(clinician) ? '' : 'text-slate-500'}`}>{annotations.length} ROIs</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('pathology')}
-                  className="w-full px-3.5 py-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-left text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between"
+                  className={`w-full px-3.5 py-2.5 rounded-md text-left text-xs flex items-center justify-between transition-colors ${
+                    clinician.specialty === 'Molecular Pathology'
+                      ? 'bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 font-semibold'
+                      : 'border border-slate-200 dark:border-slate-700 font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <span>Inspect NGS &amp; IHC Biomarkers</span>
-                  <span className="font-mono text-slate-500">
+                  <span>{clinician.specialty === 'Molecular Pathology' ? 'Edit Pathology & NGS Results' : 'Inspect NGS & IHC Biomarkers'}</span>
+                  <span className={`font-mono ${clinician.specialty === 'Molecular Pathology' ? '' : 'text-slate-500'}`}>
                     {patientCase.genomics.mutations.length} variants
                   </span>
                 </button>
                 <button
                   type="button"
                   hidden={!isSpecialist(clinician)} onClick={() => setActiveTab('ai')}
-                  className="w-full px-3.5 py-2.5 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-left text-xs font-semibold flex items-center justify-between"
+                  className={`w-full px-3.5 py-2.5 rounded-md text-left text-xs flex items-center justify-between transition-colors ${
+                    !isRadiologist(clinician) && clinician.specialty !== 'Molecular Pathology'
+                      ? 'bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 font-semibold'
+                      : 'border border-slate-200 dark:border-slate-700 font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
                 >
                   <span>Run AI Guideline Concordance</span>
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -426,7 +441,7 @@ export function CaseDossierView({
         </div>
       )}
 
-      {activeTab !== 'ai' && <CaseRoleWork patientCase={patientCase} clinician={clinician} clinicians={clinicians} onSaved={saveCase} />}
+      {activeTab === 'overview' && <CaseRoleWork patientCase={patientCase} clinician={clinician} clinicians={clinicians} onSaved={saveCase} />}
 
       {activeTab === 'dicom' && (
         <DicomViewer

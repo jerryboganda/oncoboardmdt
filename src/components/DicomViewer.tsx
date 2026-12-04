@@ -148,6 +148,13 @@ export function DicomViewer({
   const [invert, setInvert] = useState(false);
   const [tool, setTool] = useState<ViewerTool>('probe');
   const [cinePlaying, setCinePlaying] = useState(false);
+
+  useEffect(() => {
+    if (!canEdit) {
+      if (tool === 'ruler') setTool('probe');
+      setDraftRuler(null);
+    }
+  }, [canEdit, tool]);
   const [showTags, setShowTags] = useState(false);
 
   const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; hu: number } | null>(null);
@@ -664,7 +671,7 @@ export function DicomViewer({
               [
                 { id: 'probe', label: 'HU Probe', Icon: Crosshair },
                 { id: 'wl', label: 'Window/Level', Icon: Contrast },
-                { id: 'ruler', label: 'RECIST Ruler', Icon: Ruler },
+                ...(canEdit ? [{ id: 'ruler' as const, label: 'RECIST Ruler', Icon: Ruler }] : []),
               ] as const
             ).map(({ id, label, Icon }) => {
               const active = tool === id;
@@ -999,13 +1006,15 @@ export function DicomViewer({
               onChange={(e) => setSliceIndex(Number(e.target.value))}
               className="flex-1 accent-sky-400"
             />
-            <button
-              type="button"
-              onClick={handleQuickCalibrateLesion}
-              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-medium whitespace-nowrap"
-            >
-              + Place Caliper
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={handleQuickCalibrateLesion}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-medium whitespace-nowrap"
+              >
+                + Place Caliper
+              </button>
+            )}
           </div>
         </div>
 
@@ -1053,9 +1062,9 @@ export function DicomViewer({
             <p className="text-xs text-ink-muted">{recistSummary.responseLabel}</p>
           </div>
 
-          {/* Draft RECIST Measurement Save Form */}
+          {/* Draft RECIST Measurement Save Form (Diagnostic Radiology only) */}
           <AnimatePresence>
-            {draftRuler && draftRuler.lengthMm > 0 && (
+            {canEdit && draftRuler && draftRuler.lengthMm > 0 && (
               <motion.div
                 initial={{ opacity: 0, y: -6, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1135,7 +1144,9 @@ export function DicomViewer({
             </div>
             {annotations.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
-                Select RECIST Ruler or click &ldquo;+ Place Caliper&rdquo; to measure and save a lesion.
+                {canEdit
+                  ? 'Select RECIST Ruler or click "+ Place Caliper" to measure and save a lesion.'
+                  : 'No lesion measurements recorded for this study.'}
               </p>
             ) : (
               <div className="divide-y divide-hairline max-h-56 overflow-y-auto">

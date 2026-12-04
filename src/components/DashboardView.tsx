@@ -50,6 +50,63 @@ function statusColor(status: CaseStatus): string {
   }
 }
 
+function getRoleWorkflowState(
+  clinician: Clinician | null,
+  c: PatientCase,
+  meetings: MdtMeeting[],
+): { label: string; pending: boolean; actionLabel: string } {
+  if (!clinician) return { label: 'Read Only', pending: false, actionLabel: 'Open Dossier' };
+  if (c.consensus) {
+    return {
+      label: 'Consensus Locked',
+      pending: false,
+      actionLabel: clinician.specialty === 'Diagnostic Radiology' ? 'View Imaging' : clinician.specialty === 'Molecular Pathology' ? 'View Biomarkers' : 'View Plan',
+    };
+  }
+  switch (clinician.specialty) {
+    case 'MDT Coordinator':
+      return c.status === 'Intake'
+        ? { label: 'Intake & Lead Needed', pending: true, actionLabel: 'Manage Intake' }
+        : { label: 'Ready for Board', pending: false, actionLabel: 'Manage Case' };
+    case 'Diagnostic Radiology': {
+      const isPresenter = meetings.some((m) =>
+        m.roomStatus !== 'Completed' && m.agenda.some((a) => a.caseId === c.id && a.presenterId === clinician.id && !a.completed),
+      );
+      if (!c.contributions['Diagnostic Radiology']) {
+        return { label: isPresenter ? 'Presenter · Imaging Pending' : 'Imaging Review Pending', pending: true, actionLabel: 'Review DICOM' };
+      }
+      return { label: isPresenter ? 'Presenter · Ready' : 'Imaging Submitted', pending: isPresenter, actionLabel: 'Open DICOM' };
+    }
+    case 'Molecular Pathology': {
+      const missingWorkup = !c.pathology.ihcMarkers.length || !c.genomics.mutations.length || !c.contributions['Molecular Pathology'];
+      return missingWorkup
+        ? { label: 'Pathology / NGS Pending', pending: true, actionLabel: 'Enter Results' }
+        : { label: 'Biomarkers Submitted', pending: false, actionLabel: 'View Pathology' };
+    }
+    case 'Surgical Oncology':
+      return !c.contributions['Surgical Oncology']
+        ? { label: 'Resectability Pending', pending: true, actionLabel: 'Assess Resectability' }
+        : { label: 'Surgical Note Submitted', pending: false, actionLabel: 'Open Dossier' };
+    case 'Radiation Oncology':
+      return !c.contributions['Radiation Oncology']
+        ? { label: 'RT Planning Pending', pending: true, actionLabel: 'Assess RT Intent' }
+        : { label: 'RT Plan Submitted', pending: false, actionLabel: 'Open Dossier' };
+    case 'Medical Oncology':
+    default:
+      if (c.leadClinicianId === clinician.id && !c.consensusDraft) {
+        return { label: 'Case Lead · Draft Needed', pending: true, actionLabel: 'Lead Review' };
+      }
+      if (!c.contributions['Medical Oncology']) {
+        return { label: 'Systemic Review Pending', pending: true, actionLabel: 'Assess Systemic' };
+      }
+      return {
+        label: c.leadClinicianId === clinician.id ? 'Case Lead · Ready' : 'Systemic Submitted',
+        pending: false,
+        actionLabel: 'Open Dossier',
+      };
+  }
+}
+
 export function DashboardView({
   cases,
   archivedCases,
@@ -66,6 +123,7 @@ export function DashboardView({
   const [search, setSearch] = useState('');
   const [urgencyFilter, setUrgencyFilter] = useState<CaseUrgency | 'All'>('All');
   const [statusFilter, setStatusFilter] = useState<CaseStatus | 'All' | 'Archived'>('All');
+  const [queueScope, setQueueScope] = useState<'all' | 'mine'>('all');
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const { pushToast } = useToast();
@@ -85,8 +143,16 @@ export function DashboardView({
         entry.caseId === item.id && entry.presenterId === clinician.id && !entry.completed))) return 3;
       return item.contributions[clinician.specialty] ? 1 : 2;
     };
-    return [...filtered].sort((a, b) => score(b) - score(a));
-  }, [cases, archivedCases, showArchived, search, selectedOrgan, urgencyFilter, statusFilter, clinician, meetings]);
+    const scopedByRole = queueScope === 'mine'
+      ? filtered.filter((item) => getRoleWorkflowState(clinician, item, meetings).pending)
+      : filtered;
+    return [...scopedByRole].sort((a, b) => score(b) - score(a));
+  }, [cases, archivedCases, showArchived, search, selectedOrgan, urgencyFilter, statusFilter, queueScope, clinician, meetings]);
+
+  const rolePendingCount = useMemo(
+    () => (clinician ? cases.filter((item) => getRoleWorkflowState(clinician, item, meetings).pending).length : 0),
+    [cases, clinician, meetings],
+  );
 
   const handleRestore = async (c: PatientCase) => {
     setRestoringId(c.id);
@@ -235,6 +301,75 @@ export function DashboardView({
         </div>
       </section>
 
+      {/* Role Workflow Strip */}
+      {clinician && (
+        <section
+          aria-label="Role Workflow Queue"
+          className="rounded-lg bg-panel border border-hairline px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-display font-semibold text-ink">{clinician.specialty}</span>
+              {clinician.isChair && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">Board Chair</span>
+                </>
+              )}
+              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400 font-medium">
+                {rolePendingCount} {rolePendingCount === 1 ? 'case' : 'cases'} awaiting your action
+              </span>
+            </div>
+            <p className="text-xs text-ink-muted mt-0.5 truncate">
+              {clinician.specialty === 'MDT Coordinator'
+                ? 'Manage intake readiness, assign case leads, schedule tumour boards, and archive completed cases.'
+                : clinician.specialty === 'Diagnostic Radiology'
+                  ? 'Review DICOM studies, record calibrated RECIST 1.1 measurements, and sync live board slices.'
+                  : clinician.specialty === 'Molecular Pathology'
+                    ? 'Enter histopathology, IHC markers, NGS variants, and matched clinical trials.'
+                    : clinician.isChair
+                      ? 'Submit specialty assessment, ratify quorum consensus, and sign off final MDT plans.'
+                      : `Submit ${clinician.specialty} assessment and cast specialty votes during live tumour boards.`}
+            </p>
+          </div>
+          <div
+            role="tablist"
+            aria-label="Queue Scope"
+            className="flex items-center gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-900 shrink-0"
+          >
+            {(
+              [
+                ['all', `All Cases (${cases.length})`],
+                ['mine', `My Action Queue (${rolePendingCount})`],
+              ] as const
+            ).map(([id, label]) => {
+              const active = queueScope === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setQueueScope(id)}
+                  className={`relative px-3 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+                    active ? 'text-ink' : 'text-ink-muted hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {active && (
+                    <SlidingHighlight
+                      layoutId="dashboard-queue-scope"
+                      className="bg-white dark:bg-slate-800 shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Multi-Organ Case Registry Table */}
       <section className="rounded-lg bg-panel border border-hairline overflow-hidden">
         {/* Filter Toolbar */}
@@ -349,13 +484,13 @@ export function DashboardView({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-hairline bg-slate-50/70 dark:bg-slate-900/50 text-xs font-medium text-slate-500 dark:text-slate-400">
-                <th className="py-3 px-3 whitespace-nowrap">Patient / MRN</th>
-                <th className="py-3 px-3">Diagnosis &amp; Board</th>
-                <th className="py-3 px-3 whitespace-nowrap">AJCC Stage</th>
-                <th className="py-3 px-3">Key Biomarkers</th>
-                <th className="py-3 px-3 whitespace-nowrap">Urgency</th>
-                <th className="py-3 px-3 whitespace-nowrap">Status</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">Action</th>
+                <th className="py-3 px-2.5 whitespace-nowrap">Patient / MRN</th>
+                <th className="py-3 px-2.5">Diagnosis &amp; Board</th>
+                <th className="py-3 px-2.5 whitespace-nowrap">AJCC Stage</th>
+                <th className="py-3 px-2.5">Key Biomarkers</th>
+                <th className="py-3 px-2.5 whitespace-nowrap">Urgency</th>
+                <th className="py-3 px-2.5 whitespace-nowrap">Status &amp; Role Task</th>
+                <th className="py-3 px-2.5 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline text-xs">
@@ -423,6 +558,7 @@ export function DashboardView({
                 filteredCases.map((c, idx) => {
                   const primaryMut = c.genomics.mutations[0];
                   const boardToken = getOrganBoardTheme(c.organBoard);
+                  const roleState = getRoleWorkflowState(clinician, c, meetings);
                   return (
                     <motion.tr
                       key={c.id}
@@ -431,7 +567,7 @@ export function DashboardView({
                       transition={{ duration: 0.16, delay: Math.min(idx * 0.025, 0.15) }}
                       className="group hover:bg-slate-50/90 dark:hover:bg-slate-800/45 transition-colors"
                     >
-                      <td className="py-3 px-3 align-top whitespace-nowrap">
+                      <td className="py-3 px-2.5 align-top whitespace-nowrap">
                         <div className="flex items-center gap-2">
                           <span
                             className={`h-2 w-2 rounded-xs shrink-0 ${boardToken.swatchClass}`}
@@ -445,7 +581,7 @@ export function DashboardView({
                           {c.patientInitials} · {c.age}y {c.sex}
                         </div>
                       </td>
-                      <td className="py-3 px-3 align-top max-w-[250px]">
+                      <td className="py-3 px-2 align-top max-w-[185px]">
                         {showArchived ? (
                           <span className="block text-xs font-medium text-ink line-clamp-1">
                             {c.primaryDiagnosis}
@@ -466,7 +602,7 @@ export function DashboardView({
                           · {c.histology}
                         </div>
                       </td>
-                      <td className="py-3 px-3 align-top max-w-[155px]">
+                      <td className="py-3 px-2 align-top max-w-[130px]">
                         <div className="font-mono text-xs font-semibold tabular-nums text-ink whitespace-nowrap">
                           {c.stageGroup}
                         </div>
@@ -477,7 +613,7 @@ export function DashboardView({
                           {c.tnmT} {c.tnmN} {c.tnmM} · ECOG {c.ecog}
                         </div>
                       </td>
-                      <td className="py-3 px-3 align-top max-w-[170px]">
+                      <td className="py-3 px-2 align-top max-w-[135px]">
                         <div className="font-mono text-xs text-ink truncate">
                           {primaryMut ? `${primaryMut.gene} ${primaryMut.variant}` : 'NGS Pending'}
                         </div>
@@ -485,13 +621,16 @@ export function DashboardView({
                           PD-L1 {c.genomics.pdL1Score} · {c.genomics.msiStatus}
                         </div>
                       </td>
-                      <td className="py-3 px-3 align-top whitespace-nowrap">
+                      <td className="py-3 px-2.5 align-top whitespace-nowrap">
                         <span className={`text-xs ${urgencyColor(c.urgency)}`}>{c.urgency}</span>
                       </td>
-                      <td className="py-3 px-3 align-top whitespace-nowrap">
-                        <span className={`text-xs ${statusColor(c.status)}`}>{c.status}</span>
+                      <td className="py-3 px-2 align-top">
+                        <span className={`block text-xs whitespace-nowrap ${statusColor(c.status)}`}>{c.status}</span>
+                        <span className={`block text-[11px] mt-0.5 ${roleState.pending ? 'text-amber-700 dark:text-amber-400 font-medium' : 'text-slate-500 dark:text-slate-400'}`}>
+                          {roleState.label}
+                        </span>
                       </td>
-                      <td className="py-3 px-3 align-top text-right whitespace-nowrap">
+                      <td className="py-3 px-2.5 align-top text-right whitespace-nowrap">
                         {showArchived ? (
                           <motion.button
                             type="button"
@@ -510,7 +649,7 @@ export function DashboardView({
                             onClick={() => onOpenCase(c.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap"
                           >
-                            <span>Open Dossier</span>
+                            <span>{roleState.actionLabel}</span>
                             <ChevronRight
                               className="h-3.5 w-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform duration-150"
                               aria-hidden="true"

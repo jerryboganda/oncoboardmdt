@@ -809,6 +809,17 @@ export function LiveBoardRoom({
                   {submittingVote ? 'Submitting Vote...' : 'Cast Specialty Vote'}
                 </button>
               </form>
+              {!canVote && (
+                <p className="pt-3 border-t border-hairline text-xs text-ink-muted">
+                  {activeCase.consensus
+                    ? 'Consensus is signed off and voting is locked.'
+                    : meeting.roomStatus !== 'Live'
+                      ? 'Start the live session to open specialty voting.'
+                      : clinician?.specialty === 'MDT Coordinator'
+                        ? 'Voting is restricted to board specialists during live sessions.'
+                        : 'Select the active live case to cast your specialty vote.'}
+                </p>
+              )}
             </section>
 
             {actingChair && meeting.roomStatus === 'Live' && meeting.chairId === clinician?.id && meeting.deputyId &&

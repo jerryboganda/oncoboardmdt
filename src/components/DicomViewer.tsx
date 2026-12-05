@@ -515,7 +515,7 @@ export function DicomViewer({
       setUploadStatus(`${loadedMessage} Stored ${stored} file(s) on the server.`);
       pushToast({
         title: `Stored ${stored} DICOM file(s)`,
-        description: `Available to every clinician on ${patientCase.mrn}.`,
+        description: `Available to clinicians with access to ${patientCase.mrn}.`,
         variant: 'success',
         organBoard: patientCase.organBoard,
       });

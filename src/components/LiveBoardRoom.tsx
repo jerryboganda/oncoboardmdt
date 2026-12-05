@@ -43,6 +43,13 @@ interface LiveBoardRoomProps {
   onOpenFullDossier: (caseId: string) => void;
 }
 
+// Case-specific proposals (each specialty's saved recommendation and the lead's draft) come before the generic board pathways.
+const voteOptionsFor = (c: PatientCase): string[] => {
+  const proposals = [...Object.values(c.contributions).map((item) => item?.recommendation), c.consensusDraft?.primaryRecommendation]
+    .map((text) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)).filter(Boolean);
+  return [...new Set([...proposals, ...(DEFAULT_PATHWAY_OPTIONS[c.organBoard] ?? DEFAULT_PATHWAY_OPTIONS.Thoracic)])];
+};
+
 const DEFAULT_PATHWAY_OPTIONS: Record<string, string[]> = {
   Thoracic: [
     'Neoadjuvant Osimertinib + Lobectomy (NeoADAURA)',
@@ -135,8 +142,7 @@ export function LiveBoardRoom({
       setAnnotations(res.annotations);
       setVotes(tally.votes);
       onCaseUpdated(res.patientCase);
-      const opts = DEFAULT_PATHWAY_OPTIONS[res.patientCase.organBoard] ?? DEFAULT_PATHWAY_OPTIONS.Thoracic;
-      setSelectedVoteOption(opts[0]);
+      setSelectedVoteOption(voteOptionsFor(res.patientCase)[0]);
     }).catch((err) => { if (mounted) setFeedbackError(err.message); });
     return () => {
       mounted = false;
@@ -215,11 +221,13 @@ export function LiveBoardRoom({
   const handleCastVote = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeCase || !selectedVoteOption) return;
+    const options = voteOptionsFor(activeCase);
+    const chosen = options.includes(selectedVoteOption) ? selectedVoteOption : options[0];
     setSubmittingVote(true);
     setFeedbackError(null);
     try {
       const { votes: updatedVotes } = await api.castVote(activeCase.id, {
-        optionLabel: selectedVoteOption,
+        optionLabel: chosen,
         rationale: voteRationale.trim(),
         meetingId: meeting.id,
       });
@@ -228,7 +236,7 @@ export function LiveBoardRoom({
       setFeedbackSuccess('Your specialty consensus vote was recorded and broadcast live.');
       pushToast({
         title: 'Specialty vote recorded',
-        description: `${activeCase.mrn} · ${selectedVoteOption}`,
+        description: `${activeCase.mrn} · ${chosen}`,
         variant: 'success',
         organBoard: activeCase.organBoard,
       });
@@ -386,8 +394,7 @@ export function LiveBoardRoom({
     );
   }
 
-  const voteOptions =
-    DEFAULT_PATHWAY_OPTIONS[activeCase.organBoard] ?? DEFAULT_PATHWAY_OPTIONS.Thoracic;
+  const voteOptions = voteOptionsFor(activeCase);
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5">
@@ -777,7 +784,7 @@ export function LiveBoardRoom({
                   </label>
                   <select
                     id="vote-option"
-                    value={selectedVoteOption}
+                    value={voteOptions.includes(selectedVoteOption) ? selectedVoteOption : voteOptions[0]}
                     onChange={(e) => setSelectedVoteOption(e.target.value)}
                     className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
                   >

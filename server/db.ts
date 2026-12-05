@@ -1384,7 +1384,7 @@ export function mapCaseRow(row: Record<string, unknown>): PatientCase {
     sectionRevisions: {
       intake: caseSectionRevision(row.urgency, row.lead_clinician_id, row.referrals_json),
       lead: caseSectionRevision(row.tnm_t, row.tnm_n, row.tnm_m, row.stage_group, row.clinical_summary),
-      treatment: caseSectionRevision(row.ecog, row.treatment_history_json),
+      treatment: caseSectionRevision(row.ecog, row.treatment_history_json, row.labs_json),
       lab: caseSectionRevision(row.pathology_json, row.genomics_json),
     },
     referredBoards: JSON.parse(String(row.referrals_json || '[]')),

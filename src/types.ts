@@ -134,7 +134,7 @@ export interface PatientCase {
   status: CaseStatus;
   leadClinicianId: string;
   referredBoards: OrganBoard[];
-  contributions: Partial<Record<SpecialtyRole, { findings: string; recommendation: string; authorId: string; updatedAt: string; revision?: string }>>;
+  contributions: Partial<Record<SpecialtyRole, { findings: string; recommendation: string; fields?: Record<string, string>; authorId: string; updatedAt: string; revision?: string }>>;
   sectionRevisions: Record<'intake' | 'lead' | 'treatment' | 'lab', string>;
   consensusDraft: (Omit<ConsensusPlan, 'signedOffBy' | 'signedOffSpecialty' | 'signedOffAt'> & { revision: string }) | null;
   clinicalSummary: string;

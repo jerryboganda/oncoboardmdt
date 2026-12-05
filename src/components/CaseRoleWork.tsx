@@ -2,8 +2,11 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { FORM_CONTROL, FORM_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, isSpecialist, leadsCase, managesBoard } from '../lib/access';
 import { api } from '../services/api';
-import type { Clinician, OrganBoard, PatientCase } from '../types';
+import { SPECIALTY_FIELDS } from '../lib/specialtyFields';
+import type { Clinician, LabMarker, OrganBoard, PatientCase } from '../types';
 import { useToast } from './ToastProvider';
+
+const LAB_FLAGS: LabMarker['flag'][] = ['Normal', 'Elevated', 'Critical', 'Low'];
 
 const specialtyFields = {
   'Medical Oncology': ['Systemic Treatment Assessment', 'Proposed Systemic Treatment'],
@@ -21,6 +24,16 @@ function Field({ name, label, value, multiline }: { name: string; label: string;
   return <div><label htmlFor={id} className={FORM_LABEL}>{label}</label>
     {multiline ? <textarea id={id} name={name} className={FORM_CONTROL} defaultValue={value} rows={3} />
       : <input id={id} name={name} className={FORM_CONTROL} defaultValue={value} />}
+  </div>;
+}
+
+function SelectField({ name, label, value, options }: { name: string; label: string; value: string; options: string[] }) {
+  const id = `role-work-${name}`;
+  return <div><label htmlFor={id} className={FORM_LABEL}>{label}</label>
+    <select id={id} name={name} className={FORM_CONTROL} defaultValue={value}>
+      <option value="">Not recorded</option>
+      {options.map((option) => <option key={option}>{option}</option>)}
+    </select>
   </div>;
 }
 
@@ -81,8 +94,16 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
       </fieldset>
     </WorkForm>}
     {editable && isSpecialist(clinician) && <WorkForm key={`contribution-${own?.updatedAt ?? 'new'}`} title={clinician.specialty} submit={(data) => update({
-      revision: own?.revision ?? own?.updatedAt ?? null, contribution: { findings: read(data, 'findings'), recommendation: read(data, 'recommendation') },
+      revision: own?.revision ?? own?.updatedAt ?? null, contribution: {
+        findings: read(data, 'findings'), recommendation: read(data, 'recommendation'),
+        fields: Object.fromEntries(SPECIALTY_FIELDS[clinician.specialty].map((item) => [item.key, read(data, `field-${item.key}`)])),
+      },
     })}>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {SPECIALTY_FIELDS[clinician.specialty].map((item) => item.options
+          ? <SelectField key={item.key} name={`field-${item.key}`} label={item.label} value={own?.fields?.[item.key] ?? ''} options={item.options} />
+          : <Field key={item.key} name={`field-${item.key}`} label={item.label} value={own?.fields?.[item.key] ?? ''} />)}
+      </div>
       <Field name="findings" label={specialtyFields[clinician.specialty][0]} value={own?.findings ?? ''} multiline />
       <Field name="recommendation" label={specialtyFields[clinician.specialty][1]} value={own?.recommendation ?? ''} multiline />
     </WorkForm>}
@@ -93,10 +114,17 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
         if (!date || !modality || !regimen || !outcome) throw new Error('Enter a date, modality, regimen and outcome for each treatment.');
         return { date, modality, regimen, outcome };
       }),
+      labs: read(data, 'labs').split('\n').filter(Boolean).map((line) => {
+        const [name, value, unit, referenceRange, flag] = line.split('|').map((part) => part.trim());
+        if (!name || !value || !LAB_FLAGS.includes(flag as LabMarker['flag'])) throw new Error(`Enter each laboratory result as name, value, unit, reference range and flag (${LAB_FLAGS.join(', ')}).`);
+        return { name, value, unit: unit ?? '', referenceRange: referenceRange ?? '', flag: flag as LabMarker['flag'] };
+      }),
     })}>
       <Field name="ecog" label="ECOG Performance Status" value={c.ecog} />
       <Field name="treatments" label="Treatment History (Date | Modality | Regimen | Outcome)" multiline
         value={c.treatmentHistory.map((item) => [item.date, item.modality, item.regimen, item.outcome].join(' | ')).join('\n')} />
+      <Field name="labs" label="Laboratory Panel (Name | Value | Unit | Reference Range | Flag)" multiline
+        value={c.labs.map((item) => [item.name, item.value, item.unit, item.referenceRange, item.flag].join(' | ')).join('\n')} />
     </WorkForm>}
     {editable && leadsCase(clinician, c) && <>
       <WorkForm key={`lead-${c.sectionRevisions.lead}`} title="Case Lead Review" submit={(data) => update({
@@ -108,7 +136,7 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
         </div>
         <Field name="summary" label="Clinical Summary" value={c.clinicalSummary} multiline />
       </WorkForm>
-      <WorkForm key={`draft-${draft?.revision ?? 'new'}`} title="Consensus Draft" submit={async (data) => {
+      <WorkForm key={`draft-${draft?.revision ?? 'new'}-${c.stageGroup}`} title="Consensus Draft" submit={async (data) => {
         const { patientCase } = await api.saveConsensusDraft(c.id, {
           revision: draft?.revision ?? null, primaryRecommendation: read(data, 'plan'), stagingConfirmed: read(data, 'stage'),
           clinicalRationale: read(data, 'rationale'), clinicalTrialRecommended: read(data, 'trial'), followUpActions: draft?.followUpActions ?? [],
@@ -116,7 +144,7 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
         onSaved(patientCase);
       }}>
         <Field name="plan" label="Primary Recommendation" value={draft?.primaryRecommendation ?? ''} multiline />
-        <Field name="stage" label="Confirmed Stage" value={draft?.stagingConfirmed ?? c.stageGroup} />
+        <Field name="stage" label={`Confirmed Stage (current case stage: ${c.stageGroup})`} value={draft?.stagingConfirmed ?? c.stageGroup} />
         <Field name="rationale" label="Clinical Rationale" value={draft?.clinicalRationale ?? ''} multiline />
         <Field name="trial" label="Trial Recommendation" value={draft?.clinicalTrialRecommended ?? ''} />
       </WorkForm>
@@ -126,6 +154,8 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
       {Object.entries(c.contributions).map(([specialty, item]) => <div key={specialty} className="space-y-2">
         <h4 className="text-xs font-semibold text-ink">{specialty}</h4>
         <p className="text-xs text-ink-muted">{clinicians.find((entry) => entry.id === item.authorId)?.fullName ?? 'Board clinician'} · {new Date(item.updatedAt).toLocaleString()}</p>
+        {SPECIALTY_FIELDS[specialty as Clinician['specialty']].filter((def) => item.fields?.[def.key]).map((def) =>
+          <p key={def.key} className="text-xs text-ink-muted">{def.label}: <span className="font-medium text-ink">{item.fields?.[def.key]}</span></p>)}
         <p className="text-xs text-ink whitespace-pre-wrap">{item.findings}</p>
         <p className="text-xs text-ink whitespace-pre-wrap">{item.recommendation}</p>
       </div>)}

@@ -196,8 +196,9 @@ export const api = {
       revision: string | null;
       leadClinicianId: string;
       referredBoards: OrganBoard[];
-      contribution: { findings: string; recommendation: string };
+      contribution: { findings: string; recommendation: string; fields?: Record<string, string> };
       treatmentHistory: PatientCase['treatmentHistory'];
+      labs: PatientCase['labs'];
       tnmT: string;
       tnmN: string;
       tnmM: string;

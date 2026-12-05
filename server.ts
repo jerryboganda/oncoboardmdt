@@ -44,6 +44,7 @@ import {
 import { boardHub } from './server/ws';
 import { buildDiagnosisTrendsByOrgan, buildMdtThroughputSeries, buildProcessingTimeMetrics, formatAnalyticsCsv } from './src/lib/clinicalAnalytics';
 import { canManageClinicians } from './src/lib/access';
+import { cleanSpecialtyFields } from './src/lib/specialtyFields';
 import { calculateConsensusQuorum, deriveStageGroup, formatConsensusReportText } from './src/lib/clinicalRules';
 import type {
   Clinician,
@@ -88,6 +89,10 @@ function structuredCaseData(key: string, input: unknown): boolean {
   const validRows = (rows: unknown, check: (row: unknown) => boolean) =>
     Array.isArray(rows) && rows.length <= 200 && rows.every(check);
   if (key === 'treatmentHistory') return validRows(input, (row) => textFields(row, ['date', 'modality', 'regimen', 'outcome']));
+  if (key === 'labs') {
+    return validRows(input, (row) => textFields(row, ['name', 'value', 'unit', 'referenceRange', 'flag'])
+      && ['Normal', 'Elevated', 'Critical', 'Low'].includes(String((row as Record<string, unknown>).flag)));
+  }
   if (key === 'pathology') {
     return textFields(input, ['specimenId', 'biopsyDate', 'biopsySite', 'histology', 'grade', 'margins', 'pathologistNote'])
       && validRows(input.ihcMarkers, (row) => textFields(row, ['marker', 'result', 'interpretation']));
@@ -941,7 +946,7 @@ async function bootstrap(): Promise<void> {
           { enabled: coordinator, fields: ['urgency', 'leadClinicianId', 'referredBoards'], revision: revisions.intake },
           { enabled: lead, fields: ['tnmT', 'tnmN', 'tnmM', 'stageGroup', 'clinicalSummary'], revision: revisions.lead },
           { enabled: specialist, fields: ['contribution'], revision: ownContribution?.revision ?? ownContribution?.updatedAt ?? null },
-          { enabled: actor.specialty === 'Medical Oncology', fields: ['ecog', 'treatmentHistory'], revision: revisions.treatment },
+          { enabled: actor.specialty === 'Medical Oncology', fields: ['ecog', 'treatmentHistory', 'labs'], revision: revisions.treatment },
           { enabled: actor.specialty === 'Molecular Pathology', fields: ['pathology', 'genomics'], revision: revisions.lab },
         ];
         const keys = Object.keys(changes).filter((key) => key !== 'revision');
@@ -960,8 +965,10 @@ async function bootstrap(): Promise<void> {
             || input.findings.length > 4000 || input.recommendation.length > 4000) {
             return res.status(400).json({ error: 'Enter findings and a recommendation of up to 4,000 characters each.' });
           }
+          const structured = cleanSpecialtyFields(actor.specialty, input.fields);
+          if (!structured) return res.status(400).json({ error: 'Choose valid values for the structured fields.' });
           set('contributions_json', JSON.stringify({ ...current.contributions, [actor.specialty]: {
-            findings: input.findings.trim(), recommendation: input.recommendation.trim(), authorId: actor.id, updatedAt: now, revision: crypto.randomUUID(),
+            findings: input.findings.trim(), recommendation: input.recommendation.trim(), fields: structured, authorId: actor.id, updatedAt: now, revision: crypto.randomUUID(),
           } }));
         }
         if ('leadClinicianId' in changes) {
@@ -1000,7 +1007,7 @@ async function bootstrap(): Promise<void> {
         if (!('stageGroup' in changes) && ['tnmT', 'tnmN', 'tnmM'].some((key) => key in changes)) {
           set('stage_group', deriveStageGroup(String(changes.tnmT ?? current.tnmT), String(changes.tnmN ?? current.tnmN), String(changes.tnmM ?? current.tnmM)));
         }
-        for (const [key, column] of [['pathology', 'pathology_json'], ['genomics', 'genomics_json'], ['treatmentHistory', 'treatment_history_json']] as const) {
+        for (const [key, column] of [['pathology', 'pathology_json'], ['genomics', 'genomics_json'], ['treatmentHistory', 'treatment_history_json'], ['labs', 'labs_json']] as const) {
           if (!(key in changes)) continue;
           const input = changes[key];
           if (!structuredCaseData(key, input) || Buffer.byteLength(JSON.stringify(input), 'utf8') > 60000) {

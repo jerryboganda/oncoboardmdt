@@ -20,6 +20,10 @@ import { canAudit, canManageClinicians, isCoordinator, SECONDARY_BUTTON } from '
 import { api, getAuthToken, setAuthToken, setSessionExpiredHandler } from './services/api';
 import type { Clinician, MdtMeeting, OrganBoard, PatientCase } from './types';
 
+// The live room to open by default: one that still has readable cases, then the newest, so stale legacy sessions never win.
+const preferredLive = (list: MdtMeeting[]) => list.filter((m) => m.roomStatus === 'Live')
+  .sort((a, b) => Number(b.agenda.length > 0) - Number(a.agenda.length > 0) || b.createdAt.localeCompare(a.createdAt))[0];
+
 function OncoBoardShell() {
   const { pushToast } = useToast();
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
@@ -82,7 +86,7 @@ function OncoBoardShell() {
     setArchivedCases(archivedRes.cases);
     setMeetings(meetingsRes.meetings);
     setArchivedMeetings(archivedMeetingsRes.meetings);
-    const live = meetingsRes.meetings.find((m) => m.roomStatus === 'Live') ?? meetingsRes.meetings[0];
+    const live = preferredLive(meetingsRes.meetings) ?? meetingsRes.meetings[0];
     setActiveMeetingId((previous) => meetingsRes.meetings.some((item) => item.id === previous) ? previous : live?.id ?? null);
     setOpenCaseId((previous) => [...casesRes.cases, ...archivedRes.cases].some((item) => item.id === previous) ? previous : null);
   }, []);
@@ -276,7 +280,7 @@ function OncoBoardShell() {
 
   const activeMeeting =
     meetings.find((m) => m.id === activeMeetingId) ??
-    meetings.find((m) => m.roomStatus === 'Live') ??
+    preferredLive(meetings) ??
     meetings[0] ??
     null;
 

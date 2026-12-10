@@ -51,7 +51,7 @@ export function TopBar({
           <span className="text-slate-300 dark:text-slate-600 hidden sm:inline" aria-hidden="true">
             /
           </span>
-          <h1 className="font-display font-semibold text-ink truncate">
+          <h1 className="font-display font-semibold text-ink line-clamp-2 sm:line-clamp-1" title={breadcrumbCurrent}>
             {breadcrumbCurrent}
           </h1>
         </div>
@@ -103,10 +103,12 @@ export function TopBar({
             type="button"
             whileTap={{ scale: 0.97 }}
             onClick={onOpenNewCase}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            aria-label="New Patient Case"
+            title="New Patient Case"
+            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>New Patient Case</span>
+            <span className="hidden sm:inline">New Patient Case</span>
           </motion.button>
         )}
       </div>

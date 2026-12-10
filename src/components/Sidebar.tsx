@@ -296,7 +296,11 @@ export function Sidebar({
         <motion.button
           type="button"
           whileTap={{ scale: 0.985 }}
-          onClick={onOpenAuthModal}
+          aria-haspopup="dialog"
+          onClick={() => {
+            onCloseMobile();
+            onOpenAuthModal();
+          }}
           className="w-full flex items-center gap-3 p-2.5 rounded-md border border-hairline hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors text-left"
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">

@@ -167,7 +167,11 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead><tr className="border-b border-hairline bg-slate-50/70 dark:bg-slate-900/50 text-xs font-medium text-slate-500 dark:text-slate-400">
-              {['Clinician', 'Specialty', 'Boards', 'Status', 'Actions'].map((label) => <th key={label} scope="col" className="py-2.5 px-3 whitespace-nowrap">{label}</th>)}
+              <th scope="col" className="py-2.5 px-3 whitespace-nowrap">Clinician</th>
+              {['Specialty', 'Boards', 'Status'].map((label) => (
+                <th key={label} scope="col" className="hidden md:table-cell py-2.5 px-3 whitespace-nowrap">{label}</th>
+              ))}
+              <th scope="col" className="py-2.5 px-3 whitespace-nowrap text-right">Actions</th>
             </tr></thead>
             <tbody className="divide-y divide-hairline text-xs">
               {loading ? Array.from({ length: 4 }, (_, index) => <tr key={index} aria-hidden="true"><td colSpan={5} className="py-3 px-3"><div className="h-4 w-48 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" /></td></tr>)
@@ -175,10 +179,18 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
                   <motion.tr key={item.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.16, delay: Math.min(index * 0.025, 0.15) }}
                     className="group hover:bg-slate-50/90 dark:hover:bg-slate-800/45 transition-colors">
-                    <td className="py-3 px-3 align-top"><p className="font-medium text-ink">{item.fullName}</p><p className="mt-0.5 text-[11px] text-ink-muted">{item.email}</p></td>
-                    <td className="py-3 px-3 align-top">{item.specialty}{item.isAccessAdmin && <p className="mt-0.5 text-[11px] text-ink-muted">Master Administrator</p>}</td>
-                    <td className="py-3 px-3 align-top">{item.boards.join(', ') || 'Unassigned'}</td>
-                    <td className="py-3 px-3 align-top">{accountStatus(item)}{item.mustChangePassword && !item.disabledAt && <p className="mt-0.5 text-[11px] text-ink-muted">Password change required</p>}</td>
+                    <td className="py-3 px-3 align-top wrap-anywhere">
+                      <p className="font-medium text-ink">{item.fullName}</p>
+                      <p className="mt-0.5 text-[11px] text-ink-muted">{item.email}</p>
+                      <div className="mt-1 space-y-1 text-[11px] text-ink-muted md:hidden">
+                        <p>{item.specialty}{item.isAccessAdmin && ' · Master Administrator'}</p>
+                        <p>{item.boards.join(', ') || 'Unassigned'}</p>
+                        <p className="text-ink">{accountStatus(item)}{item.mustChangePassword && !item.disabledAt && ' · Password change required'}</p>
+                      </div>
+                    </td>
+                    <td className="hidden md:table-cell py-3 px-3 align-top">{item.specialty}{item.isAccessAdmin && <p className="mt-0.5 text-[11px] text-ink-muted">Master Administrator</p>}</td>
+                    <td className="hidden md:table-cell py-3 px-3 align-top">{item.boards.join(', ') || 'Unassigned'}</td>
+                    <td className="hidden md:table-cell py-3 px-3 align-top">{accountStatus(item)}{item.mustChangePassword && !item.disabledAt && <p className="mt-0.5 text-[11px] text-ink-muted">Password change required</p>}</td>
                     <td className="py-3 px-3 align-top text-right">
                       <div className="flex flex-wrap justify-end gap-2">
                         {item.management === 'full' && <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}

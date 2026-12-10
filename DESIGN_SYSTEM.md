@@ -257,6 +257,8 @@ Row `relative w-full flex items-center justify-between px-3 py-2.5 rounded-md te
 
 Clinician directory row actions use the Icon recipe with `h-3.5 w-3.5` icons, a visible-on-hover `title`, and a target-specific `aria-label`. For account deletion, use the same Icon spacing and `Trash2` with `text-rose-700 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300`. Confirm in `SpringModal` with a labelled Cancel and Primary action.
 
+Below `sm`, the Top Bar primary uses its existing `Plus` icon with an accessible name and title, and the page heading may wrap to two lines. The visible primary label returns at `sm`.
+
 **Exactly one filled Primary per surface** (view, modal, card). Busy state: change the label ("Thinking...", "Saving...") + `disabled:opacity-50`.
 
 ### 8.6 Form controls
@@ -271,6 +273,8 @@ Clinician directory row actions use the Icon recipe with `h-3.5 w-3.5` icons, a 
 Toolbar `p-4 border-b border-hairline flex flex-col xl:flex-row xl:items-center justify-between gap-3` → segmented control left, search + selects right.
 `<div className="overflow-x-auto"><table className="w-full text-left border-collapse">`; head row `border-b border-hairline bg-slate-50/70 dark:bg-slate-900/50 text-xs font-medium text-slate-500 dark:text-slate-400`, `th py-3 px-3 whitespace-nowrap`; body `divide-y divide-hairline text-xs`; row `group hover:bg-slate-50/90 dark:hover:bg-slate-800/45 transition-colors` (animated per §7); `td py-3 px-3 align-top`; action column `text-right`.
 Cell pattern: line 1 `font-mono text-xs font-semibold tabular-nums text-ink` (or `text-slate-900` regular); line 2 `text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate`. Board swatch precedes the MRN. Status/urgency = semantic text (§3.4).
+Below `md`, the Case Registry table keeps patient, diagnosis and action columns. Urgency, status and role task sit under the diagnosis. Stage and biomarkers are available in the dossier. Existing action icons have target-specific accessible names and titles, and their labels return at `md`. The Clinicians directory keeps clinician and action columns, with specialty, boards and account status under the name.
+
 **Loading:** 4 skeleton rows `animate-pulse`, bars `h-4 w-N bg-slate-200 dark:bg-slate-800 rounded`. **Empty:** `py-12 px-6 text-center` → title `text-sm font-medium` + helper `mt-1 text-xs text-slate-500 dark:text-slate-400` + Secondary "Reset Filters" + Primary create.
 
 ### 8.8 Modal — `SpringModal` only
@@ -344,6 +348,8 @@ The project owner has delegated design-system decisions to the agent (`AGENTS.md
 - 2026-12-11 · §13 · Owner delegated design-system approval to the agent (`AGENTS.md` §1.3); protocol rewritten so changes are decided, logged and shipped rather than requested. · Enables fully automated delivery without owner gating.
 
 - 2026-12-11 · §8.5 · Documented icon-only clinician row actions and the persistent rose delete icon. · Makes account deletion identifiable before hover in both themes.
+
+- 2026-12-11 · §8.5 and §8.7 · Documented the compact mobile Top Bar, Case Registry table and Clinicians directory. · Makes page headings, clinical priority and row actions visible without horizontal scrolling.
 
 ## 14. Notes (deliberate; do not "fix")
 1. Tailwind v4 prefers `outline-hidden` over `outline-none` for forced-colours; the codebase (and `index.css`) uses `outline: none` on text fields — stay consistent until a single logged §13 change moves the whole app together.

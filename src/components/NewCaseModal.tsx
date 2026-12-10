@@ -157,7 +157,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              De-identified patient intake record persisted directly to SQL registry ({board ?? 'Multi-Organ'} Oncology).
+              Use the patient’s initials and a de-identified medical record number.
             </p>
           </div>
           <button
@@ -265,7 +265,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
             </div>
             <div>
               <label htmlFor="intake-urgency" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Priority Urgency
+                Urgency
               </label>
               <select
                 id="intake-urgency"

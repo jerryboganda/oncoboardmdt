@@ -40,10 +40,13 @@ import {
   synthesizeCaseClinicalSupport,
 } from './server/ai';
 import {
-  canReadCase, canReadRoom, canReadRoomCase, isActingChair, isCoordinator, isRadiologist,
+  archivesBoard, canReadCase, canReadRoom, canReadRoomCase, isActingChair, isCoordinator, isRadiologist,
   isSpecialist, leadsCase, loadCase, loadMeeting, managesBoard, managesMeeting, readMeeting, visibleMeeting,
 } from './server/access';
+import { registerAdminRoutes } from './server/admin';
+import { getRegistrationState, getSettings, registrationCodeMatches, selfRegistrationAllowed } from './server/settings';
 import { boardHub } from './server/ws';
+import { allBoardNames, getBoardRecord, isActiveBoard, isKnownBoard, usesLungStaging } from './src/lib/boardRegistry';
 import { buildDiagnosisTrendsByOrgan, buildMdtThroughputSeries, buildProcessingTimeMetrics, formatAnalyticsCsv } from './src/lib/clinicalAnalytics';
 import { canManageClinicians } from './src/lib/access';
 import { cleanSpecialtyFields } from './src/lib/specialtyFields';
@@ -63,7 +66,6 @@ import type {
 // `node server.js` is the production entry. If the host forgot NODE_ENV, never fall into the dev/demo defaults.
 if (path.basename(process.argv[1] ?? '') === 'server.js') process.env.NODE_ENV ||= 'production';
 
-const VALID_BOARDS = new Set<OrganBoard>(['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme']);
 const VALID_URGENCIES = new Set<CaseUrgency>(['Routine', 'Priority', 'Urgent']);
 const VALID_ROLES = new Set<SpecialtyRole>([
   'Medical Oncology',
@@ -130,19 +132,9 @@ async function caseExists(id: string, lock = false): Promise<boolean> {
 
 const VALID_LESION_TYPES = new Set(['Target (RECIST)', 'Non-Target', 'New Lesion', 'ROI Note']);
 
+// Each board carries its imaging preset; the administrator picks it when creating the board.
 function mapBoardToPreset(board: OrganBoard): DicomPresetKey {
-  switch (board) {
-    case 'Neuro':
-      return 'neuro_mri';
-    case 'Breast':
-      return 'breast_mri';
-    case 'GI':
-      return 'gi_liver_ct';
-    case 'Heme':
-      return 'heme_pet_ct';
-    default:
-      return 'thoracic_ct';
-  }
+  return getBoardRecord(board)?.dicomPreset ?? 'thoracic_ct';
 }
 
 // Demo mode (auto sign-in, clinician switching, seeded password) is on for local dev and
@@ -153,10 +145,18 @@ const ACCESS_OWNER_CODE = process.env.ACCESS_OWNER_CODE?.trim() ?? '';
 const ACCESS_ADMIN_ID = process.env.ACCESS_ADMIN_ID?.trim();
 const REGISTRATION_CODE = process.env.REGISTRATION_CODE?.trim() ?? '';
 
-function codeMatches(given: string): boolean {
-  const a = Buffer.from(given);
-  const b = Buffer.from(REGISTRATION_CODE);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+// A master administrator without a clinical role oversees every board read-only and runs the platform;
+// anything that edits clinical content, votes or signs off stays with clinicians.
+function adminMayCall(method: string, route: string): boolean {
+  if (/^\/(admin|meta)(\/|$)/.test(route) || ['/audit', '/system/status'].includes(route)) return true;
+  if (method === 'GET' || method === 'HEAD') return /^\/(cases|meetings|messages|dicom)(\/|$)/.test(route);
+  return method === 'POST' && (/^\/(cases|meetings)\/[^/]+\/(archive|restore)$/.test(route) || /^\/cases\/[^/]+\/lead$/.test(route) || route === '/analytics/export');
+}
+
+async function ownerEnrolled(): Promise<boolean> {
+  if (!ACCESS_OWNER_EMAIL) return false;
+  const row = await db.queryOne('SELECT access_json FROM clinicians WHERE email = ?', [ACCESS_OWNER_EMAIL]);
+  return JSON.parse(String(row?.access_json || '{}')).owner === true;
 }
 
 async function logAudit(
@@ -191,8 +191,9 @@ function deny(res: express.Response, status = 403): false {
   return false;
 }
 
+// Any board that exists, archived or not: memberships and referrals to an archived board stay valid.
 function boardList(input: unknown): OrganBoard[] | null {
-  if (!Array.isArray(input) || !input.every((board) => VALID_BOARDS.has(board))) return null;
+  if (!Array.isArray(input) || !input.every((board) => isKnownBoard(board))) return null;
   return [...new Set(input)] as OrganBoard[];
 }
 
@@ -270,7 +271,7 @@ async function bootstrap(): Promise<void> {
     await requireAuth(req, res, () => {
       void (async () => {
         const actor = req.clinician!;
-        if (!actor.accessApproved && !(actor.isAccessAdmin && ['/audit', '/system/status'].includes(req.path))) return deny(res);
+        if (!actor.accessApproved && !(actor.isAccessAdmin && adminMayCall(req.method, req.path))) return deny(res);
         const caseMatch = req.path.match(/^\/cases\/([^/]+)/);
         const aiCase = req.path.startsWith('/ai/') ? String(req.body?.caseId ?? '') : null;
         if (caseMatch || aiCase !== null) {
@@ -314,8 +315,14 @@ async function bootstrap(): Promise<void> {
 
   // --- Clinician Auth Routes ---
   // Public: tells the sign-in screen which options this server allows.
-  app.get('/api/auth/config', (_req, res) => {
-    res.json({ demoMode: DEMO_MODE, registrationOpen: DEMO_MODE || REGISTRATION_CODE.length > 0 || Boolean(ACCESS_OWNER_EMAIL && ACCESS_OWNER_CODE.length >= 32) });
+  app.get('/api/auth/config', async (_req, res) => {
+    try {
+      // The owner tab stays until the owner account exists; after that only the in-app registration switch decides.
+      const ownerPending = Boolean(ACCESS_OWNER_EMAIL && ACCESS_OWNER_CODE.length >= 32) && !await ownerEnrolled();
+      res.json({ demoMode: DEMO_MODE, registrationOpen: ownerPending || await selfRegistrationAllowed(REGISTRATION_CODE, DEMO_MODE) });
+    } catch (err) {
+      fail(res, err, 'Failed to load sign-in options');
+    }
   });
 
   app.get('/api/auth/clinicians', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -326,9 +333,10 @@ async function bootstrap(): Promise<void> {
         if (!canManageClinicians(actor)) return deny(res);
         const clinicians = rows.map(mapClinicianRow).flatMap((candidate) => {
           const management = clinicianManagement(actor, candidate);
-          if (actor.isAccessAdmin) return [{ ...candidate, management }];
+          const locked = isLocked(`login-id:${candidate.id}`) || isLocked(`login:${candidate.email.toLowerCase()}`);
+          if (actor.isAccessAdmin) return [{ ...candidate, management, locked }];
           if (candidate.isAccessAdmin || !candidate.boards.some((board) => actor.boards.includes(board))) return [];
-          return [{ ...candidate, management, boards: candidate.boards.filter((board) => actor.boards.includes(board)) }];
+          return [{ ...candidate, management, locked, boards: candidate.boards.filter((board) => actor.boards.includes(board)) }];
         });
         return res.json({ clinicians });
       }
@@ -424,20 +432,22 @@ async function bootstrap(): Promise<void> {
           recordFailure(lock);
           return deny(res);
         }
-      } else if (!DEMO_MODE) {
-        if (!REGISTRATION_CODE) {
+      } else {
+        if (!await selfRegistrationAllowed(REGISTRATION_CODE, DEMO_MODE)) {
           res.status(403).json({ error: 'Registration is closed on this server. Ask your administrator for an account.' });
           return;
         }
-        // One shared bucket: stops anyone guessing the registration code, whatever IP they claim.
-        if (isLocked('register-code')) {
-          res.status(429).json({ error: 'Too many invalid registration codes. Try again in 15 minutes.' });
-          return;
-        }
-        if (!codeMatches(String(req.body?.registrationCode ?? ''))) {
-          recordFailure('register-code');
-          res.status(403).json({ error: 'That registration code is not valid.' });
-          return;
+        if (!DEMO_MODE) {
+          // One shared bucket: stops anyone guessing the registration code, whatever IP they claim.
+          if (isLocked('register-code')) {
+            res.status(429).json({ error: 'Too many invalid registration codes. Try again in 15 minutes.' });
+            return;
+          }
+          if (!await registrationCodeMatches(String(req.body?.registrationCode ?? ''), REGISTRATION_CODE)) {
+            recordFailure('register-code');
+            res.status(403).json({ error: 'That registration code is not valid.' });
+            return;
+          }
         }
       }
 
@@ -459,6 +469,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const existing = await db.queryOne('SELECT id FROM clinicians WHERE LOWER(email) = ?', [email]);
+      const institution = (await getSettings()).institutionName;
       if (ownerRegistration) {
         const id = await db.transaction(async () => {
           const account = await db.queryOne('SELECT * FROM clinicians WHERE email = ?' + db.forUpdate(), [email]);
@@ -472,7 +483,7 @@ async function bootstrap(): Promise<void> {
           } else {
             await db.execute(`INSERT INTO clinicians (id, full_name, email, password_hash, specialty, title, institution, is_chair, created_at, access_json)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [ownerId, fullName, email, hashPassword(password), specialty, title,
-              'Regional Comprehensive Cancer Center', 0, new Date().toISOString(), accessJson]);
+              institution, 0, new Date().toISOString(), accessJson]);
           }
           await logAudit((await clinicianById(ownerId))!, 'ACCESS_OWNER_ENROLLED', 'clinician', ownerId, 'Enrolled the configured access administrator.');
           return ownerId;
@@ -501,7 +512,7 @@ async function bootstrap(): Promise<void> {
             hashPassword(password),
             specialty,
             title,
-            'Regional Comprehensive Cancer Center',
+            institution,
             0,
             now,
           ],
@@ -646,7 +657,7 @@ async function bootstrap(): Promise<void> {
       const boards = boardList(req.body?.boards);
       if (!fullName || fullName.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190
         || title.length > 160 || !VALID_ROLES.has(specialty) || typeof chair !== 'boolean' || !boards?.length
-        || (chair && specialty === 'MDT Coordinator')) {
+        || boards.some((board) => !isActiveBoard(board)) || (chair && specialty === 'MDT Coordinator')) {
         return res.status(400).json({ error: 'Enter a name, email, specialty and at least one valid board.' });
       }
       if (email === ACCESS_OWNER_EMAIL) return res.status(409).json({ error: 'This email is reserved for owner enrolment.' });
@@ -701,6 +712,63 @@ async function bootstrap(): Promise<void> {
       res.json({ temporaryPassword });
     } catch (err) {
       fail(res, err, 'Password reset failed');
+    }
+  });
+
+  // Eight failed sign-ins lock an account for 15 minutes; this lets an administrator lift that at once.
+  app.post('/api/auth/clinicians/:id/unlock', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!canManageClinicians(req.clinician!)) return deny(res);
+      const target = await db.transaction(async () => {
+        const account = await loadManagedClinician(req, res);
+        if (!account) return null;
+        await logAudit(account.actor, 'ACCOUNT_UNLOCKED', 'clinician', account.target.id, 'Cleared the sign-in lockout.', account.target.boards);
+        return account.target;
+      });
+      if (!target) return;
+      clearFailures(`login:${target.email.toLowerCase()}`);
+      clearFailures(`login-id:${target.id}`);
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err, 'Failed to unlock the account');
+    }
+  });
+
+  app.patch('/api/auth/clinicians/:id/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.clinician!.isAccessAdmin) return deny(res);
+      const fullName = String(req.body?.fullName ?? '').trim();
+      const title = String(req.body?.title ?? '').trim();
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      if (!fullName || fullName.length > 160 || title.length > 160 || email.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ error: 'Enter a name, a valid email and a title of up to 160 characters.' });
+      }
+      const updated = await db.transaction(async () => {
+        const account = await loadManagedClinician(req, res);
+        if (!account) return null;
+        const { actor, target, row } = account;
+        const emailChanged = email !== target.email.toLowerCase();
+        if (emailChanged) {
+          if (email === ACCESS_OWNER_EMAIL || target.email.toLowerCase() === ACCESS_OWNER_EMAIL) {
+            res.status(409).json({ error: 'This email belongs to the hosting-environment administrator and cannot change here.' });
+            return null;
+          }
+          if (await db.queryOne('SELECT id FROM clinicians WHERE LOWER(email) = ? AND id <> ?', [email, target.id])) {
+            res.status(409).json({ error: 'An account already uses this email.' });
+            return null;
+          }
+        }
+        await db.execute('UPDATE clinicians SET full_name = ?, title = ?, email = ? WHERE id = ?', [fullName, title, email, target.id]);
+        if (emailChanged) await revokeAllSessions(target.id);
+        await logAudit(actor, 'CLINICIAN_PROFILE_UPDATED', 'clinician', target.id, 'Updated the name, title or email.', target.boards);
+        return { clinician: mapClinicianRow({ ...row, full_name: fullName, title, email }), emailChanged };
+      });
+      if (!updated) return;
+      if (updated.emailChanged) boardHub.disconnectClinician(updated.clinician.id);
+      res.json({ clinician: updated.clinician });
+    } catch (err) {
+      if (isDuplicateKey(err)) return res.status(409).json({ error: 'An account already uses this email.' });
+      fail(res, err, 'Failed to update the profile');
     }
   });
 
@@ -772,8 +840,15 @@ async function bootstrap(): Promise<void> {
         if (!actor.isAccessAdmin && (specialty === 'MDT Coordinator' || boards.some((board) => !actor.boards.includes(board)))) {
           deny(res); return;
         }
+        if (boards.some((board) => !isActiveBoard(board) && !target.boards.includes(board))) {
+          res.status(400).json({ error: 'Archived boards cannot receive new members.' }); return;
+        }
         const currentAccess = JSON.parse(String(row.access_json || '{}'));
-        const access = { owner: currentAccess.owner === true, approved, boards, chair: approved && chair };
+        const access = {
+          owner: currentAccess.owner === true,
+          ...(currentAccess.admin === true ? { admin: true } : {}),
+          approved, boards, chair: approved && chair,
+        };
         const accessJson = JSON.stringify(access);
         await db.execute('UPDATE clinicians SET specialty = ?, access_json = ? WHERE id = ?', [specialty, accessJson, target.id]);
         await revokeAllSessions(target.id);
@@ -792,7 +867,7 @@ async function bootstrap(): Promise<void> {
   app.delete('/api/auth/clinicians/:id/boards/:board', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const board = req.params.board as OrganBoard;
-      if (!canManageClinicians(req.clinician!) || !VALID_BOARDS.has(board)) return deny(res);
+      if (!canManageClinicians(req.clinician!) || !isKnownBoard(board)) return deny(res);
       const changed = await db.transaction(async () => {
         const account = await loadManagedClinician(req, res, board);
         if (!account) return false;
@@ -898,7 +973,7 @@ async function bootstrap(): Promise<void> {
         res.status(400).json({ error: 'Stage group must be 32 characters or fewer.' });
         return;
       }
-      if (!VALID_BOARDS.has(organBoard) || !VALID_URGENCIES.has(urgency) || !VALID_SEX.has(sex)) {
+      if (!isActiveBoard(organBoard) || !VALID_URGENCIES.has(urgency) || !VALID_SEX.has(sex)) {
         res.status(400).json({ error: 'Invalid organ board, urgency or sex classification.' });
         return;
       }
@@ -928,7 +1003,7 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
-      const id = `case-${organBoard.toLowerCase()}-${crypto.randomUUID().slice(0, 12)}`;
+      const id = `case-${organBoard.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${crypto.randomUUID().slice(0, 12)}`;
       const stageGroup = stageInput || deriveStageGroup(tnmT, tnmN, tnmM, organBoard);
       const now = new Date().toISOString();
 
@@ -1088,8 +1163,8 @@ async function bootstrap(): Promise<void> {
           if (typeof value !== 'string' || value.length > limit) return res.status(400).json({ error: 'One or more clinical fields exceed their limits.' });
           set(column, value.trim());
         }
-        // Only the lung table is implemented; other boards keep the stage group the clinician typed.
-        if (current.organBoard === 'Thoracic' && !('stageGroup' in changes) && ['tnmT', 'tnmN', 'tnmM'].some((key) => key in changes)) {
+        // Only the lung table is implemented; boards without the lung staging profile keep the stage group the clinician typed.
+        if (usesLungStaging(current.organBoard) && !('stageGroup' in changes) && ['tnmT', 'tnmN', 'tnmM'].some((key) => key in changes)) {
           set('stage_group', deriveStageGroup(String(changes.tnmT ?? current.tnmT), String(changes.tnmN ?? current.tnmN), String(changes.tnmM ?? current.tnmM), current.organBoard));
         }
         for (const [key, column] of [['pathology', 'pathology_json'], ['genomics', 'genomics_json'], ['treatmentHistory', 'treatment_history_json'], ['labs', 'labs_json']] as const) {
@@ -1126,7 +1201,7 @@ async function bootstrap(): Promise<void> {
           return;
         }
         const current = mapCaseRow(row);
-        if (!managesBoard(req.clinician!, current.organBoard)) return deny(res);
+        if (!archivesBoard(req.clinician!, current.organBoard)) return deny(res);
         // Repeating the request must not stack audit rows or move updated_at.
         if (Boolean(current.archivedAt) === archive) return res.json({ patientCase: current });
         const now = new Date().toISOString();
@@ -1471,8 +1546,9 @@ async function bootstrap(): Promise<void> {
     return true;
   }
 
-  async function prepareMeeting(actor: Clinician, board: MdtMeeting['organBoard'], input: Record<string, unknown>) {
+  async function prepareMeeting(actor: Clinician, board: MdtMeeting['organBoard'], input: Record<string, unknown>, requireActive = false) {
     const boards = board === 'Multi-Organ' ? boardList(input.participatingBoards) : boardList([board]);
+    if (requireActive && boards?.some((item) => !isActiveBoard(item))) return null;
     if (!boards?.length || (board === 'Multi-Organ' && boards.length < 2) || !boards.every((item) => managesBoard(actor, item))) return null;
     const chair = await clinicianById(input.chairId);
     const deputy = input.deputyId ? await clinicianById(input.deputyId) : null;
@@ -1525,14 +1601,14 @@ async function bootstrap(): Promise<void> {
       const title = String(req.body?.title ?? '').trim();
       const organBoard = req.body?.organBoard as MdtMeeting['organBoard'];
       const scheduledStart = String(req.body?.scheduledStart ?? '').trim();
-      const durationMinutes = Number(req.body?.durationMinutes ?? 60);
+      const durationMinutes = Number(req.body?.durationMinutes ?? (await getSettings()).defaultMeetingMinutes);
       if (!title || title.length > 200 || scheduledStart.length > 40 || Number.isNaN(Date.parse(scheduledStart))
         || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 240) {
         return res.status(400).json({ error: 'Enter a valid meeting title, start time and duration.' });
       }
       const id = `mtg-${crypto.randomUUID().slice(0, 16)}`;
       const prepared = await db.transaction(async () => {
-        const prepared = await prepareMeeting(actor, organBoard, req.body);
+        const prepared = await prepareMeeting(actor, organBoard, req.body, true);
         if (!prepared) return false;
         const now = new Date().toISOString();
         await db.execute(`INSERT INTO mdt_meetings (id, title, organ_board, scheduled_start, duration_minutes,
@@ -1654,22 +1730,33 @@ async function bootstrap(): Promise<void> {
           return;
         }
         const current = mapMeetingRow(row);
-        if (!managesMeeting(req.clinician!, current)) return deny(res);
-        if (archive && current.roomStatus === 'Live') {
+        const admin = req.clinician!.isAccessAdmin;
+        if (!admin && !managesMeeting(req.clinician!, current)) return deny(res);
+        // Only the master administrator may close a live session that was left running.
+        const forceClose = archive && current.roomStatus === 'Live';
+        if (forceClose && !admin) {
           res.status(409).json({ error: 'A live meeting cannot be archived. End the session first.' });
           return;
         }
-        await db.execute('UPDATE mdt_meetings SET archived_at = ? WHERE id = ?', [
-          archive ? new Date().toISOString() : null,
-          current.id,
-        ]);
-        await logAudit(
-          req.clinician!,
-          archive ? 'MEETING_ARCHIVED' : 'MEETING_RESTORED',
-          'mdt_meeting',
-          current.id,
-          `${archive ? 'Archived' : 'Restored'} meeting "${current.title}".`,
-        );
+        await db.transaction(async () => {
+          if (forceClose) {
+            await db.execute("UPDATE mdt_meetings SET room_status = 'Completed', active_case_id = NULL, revision = revision + 1, archived_at = ? WHERE id = ?",
+              [new Date().toISOString(), current.id]);
+          } else {
+            await db.execute('UPDATE mdt_meetings SET archived_at = ? WHERE id = ?', [archive ? new Date().toISOString() : null, current.id]);
+          }
+          await logAudit(
+            req.clinician!,
+            forceClose ? 'MEETING_FORCE_CLOSED' : archive ? 'MEETING_ARCHIVED' : 'MEETING_RESTORED',
+            'mdt_meeting',
+            current.id,
+            forceClose ? `Closed and archived live meeting "${current.title}".` : `${archive ? 'Archived' : 'Restored'} meeting "${current.title}".`,
+          );
+        });
+        if (forceClose) {
+          boardHub.clearPresenter(`meeting:${current.id}`);
+          void boardHub.broadcast(`meeting:${current.id}`, { type: 'meeting:updated', payload: await loadMeeting(current.id) });
+        }
         const updated = await db.queryOne<Record<string, unknown>>(
           'SELECT * FROM mdt_meetings WHERE id = ?',
           [current.id],
@@ -1959,19 +2046,20 @@ async function bootstrap(): Promise<void> {
   app.post('/api/analytics/export', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const actor = req.clinician!;
-      if (!isCoordinator(actor)) return deny(res);
+      if (!isCoordinator(actor) && !actor.isAccessAdmin) return deny(res);
       const { board, timeframe } = req.body ?? {};
-      if (!['30d', '90d', '6m'].includes(timeframe) || (board !== 'All' && !actor.boards.includes(board))) {
+      const scope = actor.isAccessAdmin ? allBoardNames() : actor.boards;
+      if (!['30d', '90d', '6m'].includes(timeframe) || (board !== 'All' && !scope.includes(board))) {
         return res.status(400).json({ error: 'Choose a valid board and reporting window.' });
       }
       const cases = (await db.query('SELECT * FROM patient_cases WHERE archived_at IS NULL')).map(mapCaseRow)
-        .filter((item) => actor.boards.includes(item.organBoard) && (board === 'All' || item.organBoard === board));
+        .filter((item) => scope.includes(item.organBoard) && (board === 'All' || item.organBoard === board));
       const meetings = await Promise.all((await db.query('SELECT * FROM mdt_meetings WHERE archived_at IS NULL'))
         .map(mapMeetingRow).filter((item) => readMeeting(actor, item)).map((item) => visibleMeeting(actor, item)));
-      const permittedBoards = board === 'All' ? actor.boards : actor.boards.filter((item) => item === board);
+      const permittedBoards = board === 'All' ? scope : scope.filter((item) => item === board);
       const text = formatAnalyticsCsv(buildMdtThroughputSeries(cases, meetings, board, timeframe, permittedBoards),
         buildDiagnosisTrendsByOrgan(cases, meetings, timeframe, permittedBoards),
-        buildProcessingTimeMetrics(cases, meetings, timeframe, undefined, permittedBoards));
+        buildProcessingTimeMetrics(cases, meetings, timeframe, undefined, permittedBoards, (await getSettings()).slaTargetHours));
       await logAudit(actor, 'ANALYTICS_EXPORTED', 'board', board, `Exported analytics for ${timeframe}.`);
       res.json({ text });
     } catch (err) {
@@ -2201,6 +2289,11 @@ async function bootstrap(): Promise<void> {
 
   // Browsers ask for /favicon.ico on every visit and no page declares an icon; answer quietly instead of a 404 in the console.
   app.get('/favicon.ico', (_req, res) => res.status(204).end());
+
+  registerAdminRoutes(app, {
+    logAudit, deny, fail, clinicianById, envAdminId: ACCESS_ADMIN_ID, envOwnerEmail: ACCESS_OWNER_EMAIL,
+    envRegistrationCode: REGISTRATION_CODE, demoMode: DEMO_MODE,
+  });
 
   // Unknown API paths must answer in JSON, not fall through to the site/SPA HTML.
   app.use('/api', (_req, res) => {

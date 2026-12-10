@@ -1,9 +1,9 @@
 import type { MdtMeeting, OrganBoard, PatientCase } from '../types';
+import { allBoardNames } from './boardRegistry';
 
 export type AnalyticsTimeframe = '30d' | '90d' | '6m';
 
-export const ALL_ORGAN_BOARDS: OrganBoard[] = ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'];
-
+// Default standard-turnaround target; the administrator can change it in Platform Settings.
 export const SLA_TARGET_HOURS = 72;
 
 export interface ThroughputPoint {
@@ -20,11 +20,7 @@ export interface ThroughputPoint {
 export interface DiagnosisTrendPoint {
   period: string;
   monthKey: string;
-  Thoracic: number;
-  Neuro: number;
-  Breast: number;
-  GI: number;
-  Heme: number;
+  byBoard: Record<OrganBoard, number>;
   total: number;
   includesSampleBaseline: boolean;
 }
@@ -56,13 +52,14 @@ interface HistoricalMonthBaseline {
   monthKey: string;
   period: string;
   sampleBaseline: boolean;
-  meetingsByBoard: Record<OrganBoard, number>;
+  // Sample figures exist for the five original boards only; any other board name reads as "no sample".
+  meetingsByBoard: Partial<Record<OrganBoard, number>>;
   multiOrganMeetings: number;
-  diagnosesByBoard: Record<OrganBoard, number>;
-  consensusByBoard: Record<OrganBoard, number>;
-  avgHoursByBoard: Record<OrganBoard, number>;
-  urgentHoursByBoard: Record<OrganBoard, number>;
-  withinSlaPctByBoard: Record<OrganBoard, number>;
+  diagnosesByBoard: Partial<Record<OrganBoard, number>>;
+  consensusByBoard: Partial<Record<OrganBoard, number>>;
+  avgHoursByBoard: Partial<Record<OrganBoard, number>>;
+  urgentHoursByBoard: Partial<Record<OrganBoard, number>>;
+  withinSlaPctByBoard: Partial<Record<OrganBoard, number>>;
 }
 
 // SAMPLE institutional baseline for Jun–Nov 2026, not measured data. Live cases and meetings are added to the month they
@@ -156,7 +153,7 @@ function monthKeyOf(iso: string | null | undefined): string | null {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-const zeroByBoard = (): Record<OrganBoard, number> => ({ Thoracic: 0, Neuro: 0, Breast: 0, GI: 0, Heme: 0 });
+const zeroByBoard = (): Partial<Record<OrganBoard, number>> => ({});
 
 function emptyMonth(monthKey: string): HistoricalMonthBaseline {
   const [year, month] = monthKey.split('-').map(Number);
@@ -232,9 +229,9 @@ function buildCombinedMonthlySeries(
 
   for (const c of cases) {
     const month = byKey.get(monthKeyOf(c.createdAt) ?? '');
-    if (!month || month.diagnosesByBoard[c.organBoard] === undefined) continue;
-    month.diagnosesByBoard[c.organBoard] += 1;
-    if (c.status === 'Consensus Reached') month.consensusByBoard[c.organBoard] += 1;
+    if (!month) continue;
+    month.diagnosesByBoard[c.organBoard] = (month.diagnosesByBoard[c.organBoard] ?? 0) + 1;
+    if (c.status === 'Consensus Reached') month.consensusByBoard[c.organBoard] = (month.consensusByBoard[c.organBoard] ?? 0) + 1;
   }
 
   // A scheduled meeting has not been held yet.
@@ -243,7 +240,7 @@ function buildCombinedMonthlySeries(
     const month = byKey.get(monthKeyOf(m.scheduledStart) ?? '');
     if (!month) continue;
     if (m.organBoard === 'Multi-Organ') month.multiOrganMeetings += 1;
-    else if (month.meetingsByBoard[m.organBoard] !== undefined) month.meetingsByBoard[m.organBoard] += 1;
+    else month.meetingsByBoard[m.organBoard] = (month.meetingsByBoard[m.organBoard] ?? 0) + 1;
   }
 
   return months;
@@ -254,15 +251,15 @@ export function buildMdtThroughputSeries(
   meetings: MdtMeeting[],
   organFilter: OrganBoard | 'All',
   timeframe: AnalyticsTimeframe,
-  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
+  permittedBoards: readonly OrganBoard[] = allBoardNames(),
 ): ThroughputPoint[] {
   const months = buildCombinedMonthlySeries(cases, meetings, timeframe);
 
   return months.map((m) => {
     const boards = organFilter === 'All' ? permittedBoards : permittedBoards.filter((board) => board === organFilter);
-    const casesReviewed = boards.reduce((sum, b) => sum + m.diagnosesByBoard[b], 0);
-    const consensusReached = boards.reduce((sum, b) => sum + m.consensusByBoard[b], 0);
-    const boardMeetings = boards.reduce((sum, b) => sum + m.meetingsByBoard[b], 0);
+    const casesReviewed = boards.reduce((sum, b) => sum + (m.diagnosesByBoard[b] ?? 0), 0);
+    const consensusReached = boards.reduce((sum, b) => sum + (m.consensusByBoard[b] ?? 0), 0);
+    const boardMeetings = boards.reduce((sum, b) => sum + (m.meetingsByBoard[b] ?? 0), 0);
     // Multi-organ meetings contribute proportionally when viewing All boards or +1 shared forum per board
     const meetingsHeld =
       organFilter === 'All' ? boardMeetings + m.multiOrganMeetings : boardMeetings + Math.ceil(m.multiOrganMeetings / 2);
@@ -283,26 +280,18 @@ export function buildDiagnosisTrendsByOrgan(
   cases: PatientCase[],
   meetings: MdtMeeting[],
   timeframe: AnalyticsTimeframe,
-  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
+  permittedBoards: readonly OrganBoard[] = allBoardNames(),
 ): DiagnosisTrendPoint[] {
   const months = buildCombinedMonthlySeries(cases, meetings, timeframe);
 
   return months.map((m) => {
-    const count = (board: OrganBoard) => permittedBoards.includes(board) ? m.diagnosesByBoard[board] : 0;
-    const Thoracic = count('Thoracic');
-    const Neuro = count('Neuro');
-    const Breast = count('Breast');
-    const GI = count('GI');
-    const Heme = count('Heme');
+    const byBoard: Record<OrganBoard, number> = {};
+    for (const board of permittedBoards) byBoard[board] = m.diagnosesByBoard[board] ?? 0;
     return {
       period: m.period,
       monthKey: m.monthKey,
-      Thoracic,
-      Neuro,
-      Breast,
-      GI,
-      Heme,
-      total: Thoracic + Neuro + Breast + GI + Heme,
+      byBoard,
+      total: Object.values(byBoard).reduce((sum, value) => sum + value, 0),
       includesSampleBaseline: m.sampleBaseline,
     };
   });
@@ -313,7 +302,8 @@ export function buildProcessingTimeMetrics(
   meetings: MdtMeeting[],
   timeframe: AnalyticsTimeframe,
   referenceNowIso = new Date().toISOString(),
-  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
+  permittedBoards: readonly OrganBoard[] = allBoardNames(),
+  slaTargetHours = SLA_TARGET_HOURS,
 ): ProcessingTimeBoardMetric[] {
   const months = buildCombinedMonthlySeries(cases, meetings, timeframe, referenceNowIso);
   const windowKeys = new Set(months.map((m) => m.monthKey));
@@ -322,8 +312,8 @@ export function buildProcessingTimeMetrics(
 
   return permittedBoards.map((board) => {
     const liveBoardCases = cases.filter((c) => c.organBoard === board);
-    const totalCohortCases = months.reduce((sum, m) => sum + m.diagnosesByBoard[board], 0);
-    const consensusCount = months.reduce((sum, m) => sum + m.consensusByBoard[board], 0);
+    const totalCohortCases = months.reduce((sum, m) => sum + (m.diagnosesByBoard[board] ?? 0), 0);
+    const consensusCount = months.reduce((sum, m) => sum + (m.consensusByBoard[board] ?? 0), 0);
 
     // Only cases created inside the window are measured, and only months with sample figures contribute a baseline.
     const windowCases = liveBoardCases.filter((c) => windowKeys.has(monthKeyOf(c.createdAt) ?? ''));
@@ -333,12 +323,14 @@ export function buildProcessingTimeMetrics(
       .map((c) => computeCaseProcessingHours(c, referenceNowIso))
       .filter(Number.isFinite);
 
-    const baselineAvg = sampleMonths.length ? mean(sampleMonths.map((m) => m.avgHoursByBoard[board])) : null;
-    const baselineUrgent = sampleMonths.length ? mean(sampleMonths.map((m) => m.urgentHoursByBoard[board])) : null;
-    const baselineSla = sampleMonths.length ? mean(sampleMonths.map((m) => m.withinSlaPctByBoard[board])) : null;
+    // Only boards with sample figures get a baseline; a new board is measured from live cases alone.
+    const sampled = sampleMonths.filter((m) => m.avgHoursByBoard[board] !== undefined);
+    const baselineAvg = sampled.length ? mean(sampled.map((m) => m.avgHoursByBoard[board] ?? 0)) : null;
+    const baselineUrgent = sampled.length ? mean(sampled.map((m) => m.urgentHoursByBoard[board] ?? 0)) : null;
+    const baselineSla = sampled.length ? mean(sampled.map((m) => m.withinSlaPctByBoard[board] ?? 0)) : null;
 
     const liveMean = liveHours.length ? mean(liveHours) : null;
-    const liveSla = liveHours.length ? (liveHours.filter((h) => h <= SLA_TARGET_HOURS).length / liveHours.length) * 100 : null;
+    const liveSla = liveHours.length ? (liveHours.filter((h) => h <= slaTargetHours).length / liveHours.length) * 100 : null;
     // Blend live case times with the sample baseline, weighted by case volume; with no baseline the live figures stand alone.
     const liveWeight = Math.min(0.35, (liveHours.length / Math.max(1, totalCohortCases)) * 2.5);
     const blend = (baseline: number | null, live: number | null) =>
@@ -348,7 +340,7 @@ export function buildProcessingTimeMetrics(
       board,
       avgHours: round1(blend(baselineAvg, liveMean)),
       urgentAvgHours: round1(baselineUrgent ?? (urgentHours.length ? mean(urgentHours) : 0)),
-      slaTargetHours: SLA_TARGET_HOURS,
+      slaTargetHours,
       withinSlaPct: Math.round(blend(baselineSla, liveSla)),
       liveCaseCount: liveBoardCases.length,
       totalCohortCases,
@@ -363,10 +355,11 @@ export function computeAnalyticsKpis(
   organFilter: OrganBoard | 'All',
   timeframe: AnalyticsTimeframe,
   referenceNowIso = new Date().toISOString(),
-  permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
+  permittedBoards: readonly OrganBoard[] = allBoardNames(),
+  slaTargetHours = SLA_TARGET_HOURS,
 ): ClinicalAnalyticsKpis {
   const throughput = buildMdtThroughputSeries(cases, meetings, organFilter, timeframe, permittedBoards);
-  const processingAll = buildProcessingTimeMetrics(cases, meetings, timeframe, referenceNowIso, permittedBoards);
+  const processingAll = buildProcessingTimeMetrics(cases, meetings, timeframe, referenceNowIso, permittedBoards, slaTargetHours);
   const scopedProcessing =
     organFilter === 'All'
       ? processingAll
@@ -402,6 +395,9 @@ export function computeAnalyticsKpis(
   };
 }
 
+// Board names are administrator-entered; quote them so a comma or leading "=" cannot break or inject into the sheet.
+const csvCell = (value: string): string => `"${(/^[=+\-@]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
+
 export function formatAnalyticsCsv(
   throughput: ThroughputPoint[],
   diagnosisTrends: DiagnosisTrendPoint[],
@@ -423,9 +419,10 @@ export function formatAnalyticsCsv(
 
   lines.push('');
   lines.push('SECTION: DIAGNOSIS TRENDS BY ORGAN BOARD');
-  lines.push('Period,Thoracic,Neuro,Breast,GI,Heme,Total,Source');
+  const trendBoards = Object.keys(diagnosisTrends[0]?.byBoard ?? {});
+  lines.push(['Period', ...trendBoards.map((board) => csvCell(board)), 'Total', 'Source'].join(','));
   for (const row of diagnosisTrends) {
-    lines.push(`${row.period},${row.Thoracic},${row.Neuro},${row.Breast},${row.GI},${row.Heme},${row.total},${source(row)}`);
+    lines.push([row.period, ...trendBoards.map((board) => row.byBoard[board] ?? 0), row.total, source(row)].join(','));
   }
 
   lines.push('');
@@ -433,7 +430,7 @@ export function formatAnalyticsCsv(
   lines.push('Organ Board,Avg Processing Hours,Urgent Avg Hours,SLA Target Hours,Within SLA %,Live Active Cases,Cohort Cases');
   for (const row of processingMetrics) {
     lines.push(
-      `${row.board},${row.avgHours},${row.urgentAvgHours},${row.slaTargetHours},${row.withinSlaPct}%,${row.liveCaseCount},${row.totalCohortCases}`,
+      `${csvCell(row.board)},${row.avgHours},${row.urgentAvgHours},${row.slaTargetHours},${row.withinSlaPct}%,${row.liveCaseCount},${row.totalCohortCases}`,
     );
   }
 

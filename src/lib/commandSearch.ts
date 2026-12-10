@@ -1,4 +1,5 @@
 import type { MdtMeeting, OrganBoard, PatientCase } from '../types';
+import { allBoardNames } from './boardRegistry';
 import type { BoardColorKey } from './organPalette';
 
 export type CommandCategory = 'Patient Cases' | 'Tumour Board Sessions' | 'Workspaces & Boards' | 'Quick Actions';
@@ -6,7 +7,7 @@ export type CommandCategory = 'Patient Cases' | 'Tumour Board Sessions' | 'Works
 export type CommandActionPayload =
   | { type: 'open-case'; caseId: string }
   | { type: 'open-meeting'; meetingId: string }
-  | { type: 'navigate-section'; section: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians' }
+  | { type: 'navigate-section'; section: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians' | 'admin' }
   | { type: 'filter-board'; board: OrganBoard | 'All' }
   | { type: 'new-case' }
   | { type: 'toggle-theme' }
@@ -22,8 +23,6 @@ export interface CommandPaletteItem {
   keywords: string;
   action: CommandActionPayload;
 }
-
-const ORGAN_BOARDS: OrganBoard[] = ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'];
 
 export function buildCommandItems(
   cases: PatientCase[],
@@ -59,12 +58,13 @@ export function buildCommandItems(
     });
   }
 
-  const workspaces: { id: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians'; title: string; subtitle: string; keywords: string }[] = [
+  const workspaces: { id: 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians' | 'admin'; title: string; subtitle: string; keywords: string }[] = [
     { id: 'registry', title: 'Case Registry', subtitle: 'Multi-organ oncology patient queue & filters', keywords: 'registry cases dashboard patients home' },
     { id: 'analytics', title: 'Clinical Analytics', subtitle: 'MDT throughput, organ board diagnosis trends & turnaround SLA', keywords: 'analytics charts recharts metrics throughput sla trends' },
     { id: 'meetings', title: 'Board Schedule', subtitle: 'Schedule & manage multidisciplinary tumour board sessions', keywords: 'schedule calendar meetings agenda' },
     { id: 'live-board', title: 'Live Board Room', subtitle: 'Real-time synchronized DICOM, voting & consensus sign-off', keywords: 'live room conference voting dicom sync' },
     { id: 'clinicians', title: 'Clinicians', subtitle: 'Create clinicians and manage board access', keywords: 'user accounts staff specialties approvals' },
+    { id: 'admin', title: 'Administration', subtitle: 'Boards, registration, platform settings and security', keywords: 'admin administration boards settings registration security sessions announcement' },
     { id: 'audit', title: 'Audit & Database', subtitle: 'Append-only clinical audit trail & Hostinger MySQL readiness', keywords: 'audit database mysql sqlite logs governance' },
   ];
 
@@ -80,7 +80,7 @@ export function buildCommandItems(
     });
   }
 
-  for (const board of ORGAN_BOARDS) {
+  for (const board of allBoardNames()) {
     items.push({
       id: `board-${board}`,
       category: 'Workspaces & Boards',

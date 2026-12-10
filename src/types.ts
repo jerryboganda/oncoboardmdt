@@ -1,4 +1,91 @@
-export type OrganBoard = 'Thoracic' | 'Neuro' | 'Breast' | 'GI' | 'Heme';
+// A board is a name chosen by the master administrator (see BoardRecord). The five defaults are Thoracic, Neuro, Breast, GI and Heme.
+export type OrganBoard = string;
+
+export type BoardHue = 'sky' | 'violet' | 'pink' | 'amber' | 'emerald';
+export type StagingProfile = 'generic' | 'ajcc8-lung';
+
+export interface BoardRecord {
+  name: string;
+  description: string;
+  hue: BoardHue;
+  dicomPreset: DicomPresetKey;
+  staging: StagingProfile;
+  sortOrder: number;
+  archivedAt: string | null;
+  createdAt: string;
+}
+
+export interface PlatformSettings {
+  institutionName: string;
+  slaTargetHours: number;
+  urgentSlaHours: number;
+  defaultMeetingMinutes: number;
+  announcement: { text: string; level: 'info' | 'warning'; active: boolean };
+}
+
+export interface RegistrationState {
+  open: boolean;
+  codeSource: 'app' | 'environment' | 'none';
+  rotatedAt: string | null;
+  demoMode: boolean;
+}
+
+export interface BoardUsage {
+  name: string;
+  clinicians: number;
+  openCases: number;
+  archivedCases: number;
+  meetings: number;
+}
+
+export interface AdminOverview {
+  clinicians: { active: number; pending: number; deactivated: number; deleted: number };
+  boards: BoardUsage[];
+  meetings: { scheduled: number; live: number };
+  cases: { open: number; urgent: number; consensus: number; archived: number };
+  sessions: number;
+  // Gaps the administrator should close: cases with no working lead and boards nobody coordinates.
+  attention: { casesWithoutLead: number; boardsWithoutCoordinator: OrganBoard[] };
+  recent: AuditLogEntry[];
+}
+
+export interface AdminSession {
+  clinicianId: string;
+  fullName: string;
+  email: string;
+  specialty: SpecialtyRole;
+  sessions: number;
+  lastSignIn: string;
+  expiresAt: string;
+}
+
+export interface AdminAccount {
+  id: string;
+  fullName: string;
+  email: string;
+  // 'environment' accounts are set in the hosting panel and cannot be removed in the app.
+  source: 'environment' | 'app';
+}
+
+export interface AdminSecurity {
+  sessions: AdminSession[];
+  admins: AdminAccount[];
+  locked: { id: string; fullName: string; email: string }[];
+}
+
+export interface AuditPage {
+  logs: AuditLogEntry[];
+  total: number;
+  facets?: { resourceTypes: string[]; actions: string[] };
+}
+
+export interface DeletedClinician {
+  id: string;
+  fullName: string;
+  specialty: SpecialtyRole;
+  boards: OrganBoard[];
+  deletedAt: string;
+}
 
 export type SpecialtyRole =
   | 'Medical Oncology'
@@ -36,7 +123,7 @@ export interface Clinician {
 }
 
 export type ClinicianManagement = 'full' | 'membership' | 'none';
-export type ManagedClinician = Clinician & { management: ClinicianManagement };
+export type ManagedClinician = Clinician & { management: ClinicianManagement; locked?: boolean };
 
 export interface TreatmentEvent {
   date: string;

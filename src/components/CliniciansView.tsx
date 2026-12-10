@@ -1,14 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { Copy, KeyRound, Plus, ShieldMinus, ShieldUser, Trash2, UserCheck, UserMinus, X } from 'lucide-react';
+import { Copy, Download, KeyRound, ListChecks, LockOpen, Plus, ShieldMinus, ShieldUser, Trash2, UserCheck, UserMinus, UserX, X } from 'lucide-react';
+import { useBoardRegistry } from '../hooks/usePlatform';
 import { FORM_CONTROL, FORM_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../lib/access';
+import { isActiveBoard } from '../lib/boardRegistry';
+import { csvCell, downloadCsv } from '../lib/download';
 import { api } from '../services/api';
-import type { Clinician, ManagedClinician, OrganBoard, SpecialtyRole } from '../types';
+import type { Clinician, DeletedClinician, ManagedClinician, OrganBoard, SpecialtyRole } from '../types';
 import { SPECIALTIES } from './ClinicianAuthModal';
 import { SpringModal } from './MotionPrimitives';
 import { useToast } from './ToastProvider';
 
-const BOARDS: OrganBoard[] = ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'];
 const ERROR_CLASS = 'p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300';
 const ROW_ICON_BUTTON = 'p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors disabled:opacity-50';
 const DELETE_ICON_BUTTON = 'p-1.5 rounded text-rose-700 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 transition-colors disabled:opacity-50';
@@ -27,7 +29,10 @@ const emptyEditor = (board?: OrganBoard): Editor => ({
 
 export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChanged: () => void }) {
   const { pushToast } = useToast();
-  const permittedBoards = actor.isAccessAdmin ? BOARDS : actor.boards;
+  const registry = useBoardRegistry();
+  // Filters list every board, archived ones included; assignment lists only boards that can still take members.
+  const filterBoards = actor.isAccessAdmin ? registry.map((record) => record.name) : actor.boards;
+  const permittedBoards = (actor.isAccessAdmin ? registry.map((record) => record.name) : actor.boards).filter((item) => isActiveBoard(item));
   const specialties = SPECIALTIES.filter((item) => actor.isAccessAdmin || item !== 'MDT Coordinator');
   const [directory, setDirectory] = useState<ManagedClinician[]>([]);
   const [board, setBoard] = useState<OrganBoard | 'All' | 'Unassigned'>('All');
@@ -41,6 +46,8 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
   const [confirm, setConfirm] = useState<{ kind: 'reset' | 'deactivate'; target: ManagedClinician } | null>(null);
 
   const [deletion, setDeletion] = useState<ManagedClinician | null>(null);
+  const [bulk, setBulk] = useState<{ ids: string[]; board: OrganBoard } | null>(null);
+  const [deleted, setDeleted] = useState<DeletedClinician[] | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -74,6 +81,8 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
       setDirectory(clinicians);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to update the clinician directory.');
+      // A batch can fail part-way, so the list is reloaded to show what did change.
+      void api.getManagedClinicians().then(({ clinicians }) => setDirectory(clinicians)).catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -85,6 +94,9 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
     const { target, form } = edit;
     await run(async () => {
       if (target) {
+        if (actor.isAccessAdmin && (form.fullName !== target.fullName || form.email !== target.email || form.title !== target.title)) {
+          await api.updateClinicianProfile(target.id, { fullName: form.fullName, title: form.title, email: form.email });
+        }
         await api.updateAccess(target.id, { specialty: form.specialty, approved: form.approved, chair: form.chair, boards: form.boards });
         pushToast({ title: 'Clinician access saved' });
       } else {
@@ -99,12 +111,28 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
   };
 
   const accountStatus = (item: Clinician) => item.disabledAt ? 'Deactivated' : item.accessApproved ? 'Active' : 'Pending';
+  const pending = directory.filter((item) => !item.accessApproved && !item.disabledAt && !item.isAccessAdmin && item.management === 'full');
+
+  const exportCsv = () => {
+    const lines = [['Name', 'Email', 'Specialty', 'Title', 'Boards', 'Status', 'Master administrator'].map(csvCell).join(',')];
+    for (const item of visible) {
+      lines.push([item.fullName, item.email, item.specialty, item.title, item.boards.join('; '), accountStatus(item), item.isAccessAdmin ? 'Yes' : 'No'].map(csvCell).join(','));
+    }
+    downloadCsv(`oncoboard-clinicians-${new Date().toISOString().slice(0, 10)}.csv`, lines.join('\n'));
+    pushToast({ title: 'Clinician list exported', description: `${visible.length} accounts saved to CSV.` });
+  };
+
+  const openDeleted = () => {
+    setMessage('');
+    api.getDeletedClinicians().then(({ clinicians }) => setDeleted(clinicians))
+      .catch((error: Error) => setMessage(error.message));
+  };
   const visible = directory.filter((item) =>
     (board === 'All' || (board === 'Unassigned' ? !item.boards.length : item.boards.includes(board)))
       && (status === 'All' || status === accountStatus(item)));
   const close = () => {
     if (busy) return;
-    setEdit(null); setPassword(null); setRemoval(null); setDeletion(null); setMessage('');
+    setEdit(null); setPassword(null); setRemoval(null); setDeletion(null); setBulk(null); setDeleted(null); setMessage('');
   };
 
   const confirmAction = () => {
@@ -135,11 +163,12 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
   };
 
   const modalTitle = edit ? edit.target ? 'Edit Clinician Access' : 'Create Clinician'
-    : removal ? 'Remove Board Access' : deletion ? 'Delete Clinician' : 'Temporary Password';
+    : removal ? 'Remove Board Access' : deletion ? 'Delete Clinician' : bulk ? 'Approve Pending Clinicians'
+      : deleted ? 'Deleted Accounts' : 'Temporary Password';
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-6">
-      {message && !edit && !removal && !password && !deletion && <p role="alert" className={ERROR_CLASS}>{message}</p>}
+      {message && !edit && !removal && !password && !deletion && !bulk && !deleted && <p role="alert" className={ERROR_CLASS}>{message}</p>}
       <section aria-label="Clinician roster" className="rounded-lg bg-panel border border-hairline overflow-hidden">
         <div className="p-4 border-b border-hairline flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -148,7 +177,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
               <select id="clinicians-board" className={FORM_CONTROL} value={board} onChange={(event) => setBoard(event.target.value as typeof board)}>
                 <option value="All">All Boards</option>
                 {actor.isAccessAdmin && <option value="Unassigned">Unassigned</option>}
-                {permittedBoards.map((item) => <option key={item}>{item}</option>)}
+                {filterBoards.map((item) => <option key={item}>{item}</option>)}
               </select>
             </div>
             <div>
@@ -159,10 +188,20 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
               </select>
             </div>
           </div>
-          <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={() => {
-            setMessage('');
-            setEdit({ target: null, form: emptyEditor(board !== 'All' && board !== 'Unassigned' ? board : permittedBoards.length === 1 ? permittedBoards[0] : undefined) });
-          }}><Plus className="h-4 w-4" aria-hidden="true" />Create Clinician</motion.button>
+          <div className="flex flex-wrap items-center gap-2">
+            {pending.length > 0 && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy} onClick={() => {
+              setMessage('');
+              setBulk({ ids: pending.map((item) => item.id), board: permittedBoards[0] ?? '' });
+            }}><ListChecks className="h-3.5 w-3.5" aria-hidden="true" />Approve Pending ({pending.length})</motion.button>}
+            {actor.isAccessAdmin && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy} onClick={openDeleted}>
+              <UserX className="h-3.5 w-3.5" aria-hidden="true" />Deleted Accounts</motion.button>}
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={!visible.length} onClick={exportCsv}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />Export CSV</motion.button>
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={() => {
+              setMessage('');
+              setEdit({ target: null, form: emptyEditor(board !== 'All' && board !== 'Unassigned' && isActiveBoard(board) ? board : permittedBoards.length === 1 ? permittedBoards[0] : undefined) });
+            }}><Plus className="h-4 w-4" aria-hidden="true" />Create Clinician</motion.button>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -178,7 +217,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
                     <td className="py-3 px-3 align-top"><p className="font-medium text-ink">{item.fullName}</p><p className="mt-0.5 text-[11px] text-ink-muted">{item.email}</p></td>
                     <td className="py-3 px-3 align-top">{item.specialty}{item.isAccessAdmin && <p className="mt-0.5 text-[11px] text-ink-muted">Master Administrator</p>}</td>
                     <td className="py-3 px-3 align-top">{item.boards.join(', ') || 'Unassigned'}</td>
-                    <td className="py-3 px-3 align-top">{accountStatus(item)}{item.mustChangePassword && !item.disabledAt && <p className="mt-0.5 text-[11px] text-ink-muted">Password change required</p>}</td>
+                    <td className="py-3 px-3 align-top">{accountStatus(item)}{item.mustChangePassword && !item.disabledAt && <p className="mt-0.5 text-[11px] text-ink-muted">Password change required</p>}{item.locked && <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400 font-medium">Sign-in locked</p>}</td>
                     <td className="py-3 px-3 align-top text-right">
                       <div className="flex flex-wrap justify-end gap-2">
                         {item.management === 'full' && <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}
@@ -193,6 +232,11 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
                             setRemoval({ target: item, board: item.boards.includes(board as OrganBoard) ? board as OrganBoard : item.boards[0] });
                           }}>
                             <ShieldMinus className="h-3.5 w-3.5" aria-hidden="true" /></motion.button>}
+                        {item.management === 'full' && item.locked && <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}
+                          title="Unlock Sign-in" aria-label={`Unlock sign-in for ${item.fullName}`} onClick={() => void run(async () => {
+                            await api.unlockClinician(item.id);
+                            pushToast({ title: 'Sign-in unlocked', description: `${item.fullName} can sign in again.` });
+                          })}><LockOpen className="h-3.5 w-3.5" aria-hidden="true" /></motion.button>}
                         {item.management === 'full' && item.id !== actor.id && <>
                           <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}
                             title="Reset Password" aria-label={`Reset password for ${item.fullName}`}
@@ -228,7 +272,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
         {!loading && !visible.length && <p className="py-12 px-6 text-center text-sm font-medium text-ink">No clinicians match these filters.</p>}
       </section>
 
-      <SpringModal open={Boolean(edit || password || removal || deletion)} onClose={close} labelledBy="clinician-editor-title" maxWidthClass="max-w-2xl" dismissible={!password}>
+      <SpringModal open={Boolean(edit || password || removal || deletion || bulk || deleted)} onClose={close} labelledBy="clinician-editor-title" maxWidthClass="max-w-2xl" dismissible={!password}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-hairline">
           <h2 id="clinician-editor-title" className="font-display text-base font-semibold">{modalTitle}</h2>
           <motion.button type="button" whileTap={{ scale: 0.96 }} className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
@@ -236,7 +280,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
         </div>
         {edit && <form className="p-6 space-y-4" onSubmit={save}>
           {message && <p role="alert" className={ERROR_CLASS}>{message}</p>}
-          {edit.target ? <p className="text-sm text-ink">{edit.target.fullName}</p> :
+          {edit.target && !actor.isAccessAdmin ? <p className="text-sm text-ink">{edit.target.fullName}</p> :
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><label htmlFor="clinician-name" className={FORM_LABEL}>Full Name *</label><input id="clinician-name" className={FORM_CONTROL} maxLength={160} required value={edit.form.fullName} onChange={(event) => updateForm({ fullName: event.target.value })} /></div>
               <div><label htmlFor="clinician-email" className={FORM_LABEL}>Sign-in Email *</label><input id="clinician-email" type="email" className={FORM_CONTROL} maxLength={190} required value={edit.form.email} onChange={(event) => updateForm({ email: event.target.value })} /></div>
@@ -256,7 +300,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
           </div> : <fieldset className="space-y-2">
             <legend className={FORM_LABEL}>Organ Boards</legend>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {permittedBoards.map((item) => <label key={item} className={FORM_LABEL}>
+              {[...new Set([...permittedBoards, ...edit.form.boards])].map((item) => <label key={item} className={FORM_LABEL}>
                 <input type="checkbox" checked={edit.form.boards.includes(item)} onChange={(event) => setBoardMembership(item, event.target.checked)} /> {item}
               </label>)}
             </div>
@@ -305,6 +349,66 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
             </motion.button>
           </div>
         </form>}
+        {bulk && <form className="p-6 space-y-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (busy || !bulk.board) return;
+          const targets = pending.filter((item) => bulk.ids.includes(item.id));
+          void run(async () => {
+            // Each clinician keeps their verified specialty and gets the chosen board; an existing board list is kept.
+            for (const item of targets) {
+              await api.updateAccess(item.id, {
+                specialty: item.specialty, approved: true, chair: false,
+                boards: [...new Set([...item.boards.filter((value) => isActiveBoard(value)), bulk.board])],
+              });
+            }
+            setBulk(null);
+            pushToast({ title: 'Clinicians approved', description: `${targets.length} accounts can now open ${bulk.board}.` });
+          });
+        }}>
+          {message && <p role="alert" className={ERROR_CLASS}>{message}</p>}
+          <p className="text-xs leading-relaxed text-ink-muted">
+            Tick the clinicians to approve and choose the board they join. Their self-declared specialty is accepted as verified. Edit an account afterwards to change it.
+          </p>
+          <div><label htmlFor="bulk-board" className={FORM_LABEL}>Organ Board *</label>
+            <select id="bulk-board" className={FORM_CONTROL} required value={bulk.board} onChange={(event) => setBulk({ ...bulk, board: event.target.value })}>
+              {permittedBoards.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+          <ul className="divide-y divide-hairline border border-hairline rounded-md max-h-64 overflow-y-auto">
+            {pending.map((item) => <li key={item.id}>
+              <label className="flex items-center gap-2.5 px-3 py-2 text-xs text-ink">
+                <input type="checkbox" checked={bulk.ids.includes(item.id)}
+                  onChange={(event) => setBulk({ ...bulk, ids: event.target.checked ? [...bulk.ids, item.id] : bulk.ids.filter((value) => value !== item.id) })} />
+                <span className="min-w-0"><span className="block font-medium truncate">{item.fullName}</span>
+                  <span className="block text-[11px] text-ink-muted truncate">{item.specialty} · {item.email}</span></span>
+              </label>
+            </li>)}
+          </ul>
+          <div className="flex items-center justify-end gap-2.5">
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy} onClick={close}>Cancel</motion.button>
+            <motion.button type="submit" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy || !bulk.ids.length || !bulk.board}>
+              {busy ? 'Approving...' : `Approve ${bulk.ids.length}`}
+            </motion.button>
+          </div>
+        </form>}
+        {deleted && <div className="p-6 space-y-4">
+          <p className="text-xs leading-relaxed text-ink-muted">Deleted accounts cannot sign in. Their clinical records and audit history are retained.</p>
+          {deleted.length === 0 ? <p className="py-6 text-center text-sm font-medium text-ink">No deleted accounts.</p> : (
+            <div className="overflow-x-auto"><table className="w-full text-left border-collapse">
+              <thead><tr className="border-b border-hairline bg-slate-50/70 dark:bg-slate-900/50 text-xs font-medium text-slate-500 dark:text-slate-400">
+                {['Clinician', 'Specialty', 'Deleted'].map((label) => <th key={label} scope="col" className="py-2.5 px-3 whitespace-nowrap">{label}</th>)}
+              </tr></thead>
+              <tbody className="divide-y divide-hairline text-xs">
+                {deleted.map((item) => <tr key={item.id}>
+                  <td className="py-2.5 px-3"><p className="font-medium text-ink">{item.fullName}</p><p className="mt-0.5 text-[11px] text-ink-muted">{item.boards.join(', ') || 'No boards'}</p></td>
+                  <td className="py-2.5 px-3">{item.specialty}</td>
+                  <td className="py-2.5 px-3 font-mono tabular-nums">{new Date(item.deletedAt).toLocaleDateString()}</td>
+                </tr>)}
+              </tbody>
+            </table></div>
+          )}
+          <div className="flex justify-end"><motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} onClick={close}>Close</motion.button></div>
+        </div>}
         {removal && <form className="p-6 space-y-4" onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {

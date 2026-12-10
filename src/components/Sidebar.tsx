@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useBoardRegistry } from '../hooks/usePlatform';
 import { canAudit, canManageClinicians } from '../lib/access';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -9,14 +10,16 @@ import {
   Database,
   Radio,
   Search,
+  Settings,
   UserRoundCheck,
   X,
 } from 'lucide-react';
+import { isActiveBoard } from '../lib/boardRegistry';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import type { Clinician, OrganBoard, PatientCase } from '../types';
 import { CLINICAL_SPRING, SlidingHighlight } from './MotionPrimitives';
 
-export type ActiveNavSection = 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians';
+export type ActiveNavSection = 'registry' | 'analytics' | 'meetings' | 'live-board' | 'audit' | 'clinicians' | 'admin';
 
 interface SidebarProps {
   activeSection: ActiveNavSection;
@@ -30,9 +33,9 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   hasLiveMeeting: boolean;
+  pendingApprovals?: number;
+  institutionName?: string;
 }
-
-const ORGAN_BOARDS: OrganBoard[] = ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'];
 
 export function Sidebar({
   activeSection,
@@ -46,7 +49,10 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   hasLiveMeeting,
+  pendingApprovals = 0,
+  institutionName,
 }: SidebarProps) {
+  const registry = useBoardRegistry();
   const drawerRef = useRef<HTMLElement>(null);
   const closeMobileRef = useRef(onCloseMobile);
   closeMobileRef.current = onCloseMobile;
@@ -98,13 +104,22 @@ export function Sidebar({
       meta: hasLiveMeeting ? 'Live' : undefined,
     },
     { id: 'clinicians', label: 'Clinicians', icon: UserRoundCheck },
+    {
+      id: 'admin',
+      label: 'Administration',
+      icon: Settings,
+      meta: pendingApprovals > 0 ? `${pendingApprovals} pending` : undefined,
+    },
     { id: 'audit', label: 'Audit & Database', icon: Database },
   ];
   const allowedNav = navItems.filter((item) => {
     if (!clinician || clinician.mustChangePassword) return false;
     if (item.id === 'audit') return canAudit(clinician);
     if (item.id === 'clinicians') return canManageClinicians(clinician);
-    return clinician.accessApproved;
+    if (item.id === 'admin') return clinician.isAccessAdmin;
+    // The master administrator oversees the registry, analytics and schedule; the live room stays clinical.
+    if (item.id === 'live-board') return clinician.accessApproved;
+    return clinician.accessApproved || clinician.isAccessAdmin;
   });
 
   const renderSidebarContent = (layoutPrefix: string) => (
@@ -124,8 +139,15 @@ export function Sidebar({
           <span className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-700 dark:bg-sky-500/15 text-white dark:text-sky-400">
             <Activity className="h-4 w-4" aria-hidden="true" />
           </span>
-          <span className="font-display text-base font-bold tracking-tight text-ink whitespace-nowrap">
-            OncoBoard MDT
+          <span className="min-w-0">
+            <span className="block font-display text-base font-bold tracking-tight text-ink whitespace-nowrap">
+              OncoBoard MDT
+            </span>
+            {institutionName && (
+              <span className="block max-w-[150px] truncate text-[11px] text-slate-500 dark:text-slate-400" title={institutionName}>
+                {institutionName}
+              </span>
+            )}
           </span>
         </motion.button>
         <button
@@ -199,7 +221,9 @@ export function Sidebar({
                   className={`relative z-10 font-mono text-xs tabular-nums ${
                     item.meta === 'Live'
                       ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                      : 'text-slate-500 dark:text-slate-400'
+                      : item.id === 'admin'
+                        ? 'text-amber-700 dark:text-amber-400 font-medium'
+                        : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {item.meta}
@@ -248,7 +272,8 @@ export function Sidebar({
             <span className="relative z-10 font-mono text-xs tabular-nums">{cases.length}</span>
           </button>
 
-          {ORGAN_BOARDS.filter((board) => clinician?.boards.includes(board) || cases.some((item) => item.organBoard === board)).map((board) => {
+          {registry.map((record) => record.name).filter((board) => clinician?.isAccessAdmin ? isActiveBoard(board) || cases.some((item) => item.organBoard === board)
+            : (isActiveBoard(board) && clinician?.boards.includes(board)) || cases.some((item) => item.organBoard === board)).map((board) => {
             const count = cases.filter((c) => c.organBoard === board).length;
             const active =
               (activeSection === 'registry' || activeSection === 'analytics') &&

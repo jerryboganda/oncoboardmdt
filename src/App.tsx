@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
+import { AlertTriangle, Info } from 'lucide-react';
+import { AdminView } from './components/admin/AdminView';
 import { AuditAndInfraView } from './components/AuditAndInfraView';
 import { CaseDossierView } from './components/CaseDossierView';
 import { ClinicalAnalyticsView } from './components/ClinicalAnalyticsView';
@@ -14,8 +16,11 @@ import { NewCaseModal } from './components/NewCaseModal';
 import { Sidebar, type ActiveNavSection } from './components/Sidebar';
 import { ToastProvider, useToast } from './components/ToastProvider';
 import { TopBar } from './components/TopBar';
+import { useBoardRegistry, usePlatformSettings } from './hooks/usePlatform';
+import { allBoardNames, isActiveBoard, setBoardRegistry } from './lib/boardRegistry';
 import type { CommandActionPayload } from './lib/commandSearch';
 import type { BoardColorKey } from './lib/organPalette';
+import { setPlatformSettings } from './lib/platformSettings';
 import { canAudit, canManageClinicians, isCoordinator, SECONDARY_BUTTON } from './lib/access';
 import { api, getAuthToken, setAuthToken, setSessionExpiredHandler } from './services/api';
 import type { Clinician, MdtMeeting, OrganBoard, PatientCase } from './types';
@@ -26,6 +31,10 @@ const preferredLive = (list: MdtMeeting[]) => list.filter((m) => m.roomStatus ==
 
 function OncoBoardShell() {
   const { pushToast } = useToast();
+  useBoardRegistry();
+  const platform = usePlatformSettings();
+  // Boards and settings are re-sent every 30 s; they are applied only when they changed so nothing re-renders for no reason.
+  const metaKeyRef = useRef('');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [activeSection, setActiveSection] = useState<ActiveNavSection>('registry');
   const [selectedOrgan, setSelectedOrgan] = useState<OrganBoard | 'All'>('All');
@@ -68,19 +77,28 @@ function OncoBoardShell() {
   // Every read needs a session, so the workspace loads only after sign-in.
   const loadWorkspace = useCallback(async (actor: Clinician) => {
     const token = getAuthToken();
-    if (!actor.accessApproved || actor.mustChangePassword) {
+    // The master administrator oversees every board without clinical approval of their own.
+    const reads = actor.accessApproved || actor.isAccessAdmin;
+    if (!reads || actor.mustChangePassword) {
       setCases([]); setArchivedCases([]); setMeetings([]); setArchivedMeetings([]);
       setOpenCaseId(null); setActiveMeetingId(null);
       return;
     }
-    const [cliniciansRes, casesRes, archivedRes, meetingsRes, archivedMeetingsRes] = await Promise.all([
+    const [cliniciansRes, casesRes, archivedRes, meetingsRes, archivedMeetingsRes, metaRes] = await Promise.all([
       api.getClinicians(),
       api.getCases(),
       api.getArchivedCases(),
       api.getMeetings(),
       api.getArchivedMeetings(),
+      api.getMeta(),
     ]);
     if (getAuthToken() !== token) return;
+    const metaKey = JSON.stringify(metaRes);
+    if (metaKey !== metaKeyRef.current) {
+      metaKeyRef.current = metaKey;
+      setBoardRegistry(metaRes.boards);
+      setPlatformSettings(metaRes.settings);
+    }
     setClinicians(cliniciansRes.clinicians);
     setCases(casesRes.cases);
     setArchivedCases(archivedRes.cases);
@@ -166,6 +184,9 @@ function OncoBoardShell() {
   const canCreate = Boolean(activeClinician && !activeClinician.mustChangePassword && isCoordinator(activeClinician));
   const cliniciansAllowed = Boolean(activeClinician && canManageClinicians(activeClinician));
   const auditAllowed = Boolean(activeClinician && canAudit(activeClinician));
+  const adminAllowed = Boolean(activeClinician?.isAccessAdmin && !activeClinician.mustChangePassword);
+  const pendingApprovals = adminAllowed ? clinicians.filter((item) => !item.accessApproved && !item.disabledAt && !item.isAccessAdmin).length : 0;
+  const overseesBoards = adminAllowed ? allBoardNames() : (activeClinician?.boards ?? []);
 
   const handleToggleTheme = useCallback(() => {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -182,7 +203,7 @@ function OncoBoardShell() {
   }, [theme, pushToast]);
 
   const handleSelectSection = (section: ActiveNavSection) => {
-    if ((section === 'audit' && !auditAllowed) || (section === 'clinicians' && !cliniciansAllowed)) return;
+    if ((section === 'audit' && !auditAllowed) || (section === 'clinicians' && !cliniciansAllowed) || (section === 'admin' && !adminAllowed)) return;
     setActiveSection(section);
     setOpenCaseId(null);
   };
@@ -256,7 +277,7 @@ function OncoBoardShell() {
           setActiveSection('live-board');
           break;
         case 'navigate-section':
-          if ((action.section === 'audit' && !auditAllowed) || (action.section === 'clinicians' && !cliniciansAllowed)) break;
+          if ((action.section === 'audit' && !auditAllowed) || (action.section === 'clinicians' && !cliniciansAllowed) || (action.section === 'admin' && !adminAllowed)) break;
           setActiveSection(action.section);
           setOpenCaseId(null);
           break;
@@ -276,7 +297,7 @@ function OncoBoardShell() {
           break;
       }
     },
-    [activeSection, handleToggleTheme, canCreate, auditAllowed, cliniciansAllowed],
+    [activeSection, handleToggleTheme, canCreate, auditAllowed, cliniciansAllowed, adminAllowed],
   );
 
   const activeMeeting =
@@ -311,6 +332,10 @@ function OncoBoardShell() {
     breadcrumbParent = 'Administration';
     breadcrumbCurrent = 'Clinicians';
     activeBoardAccent = null;
+  } else if (activeSection === 'admin') {
+    breadcrumbParent = 'Administration';
+    breadcrumbCurrent = 'Platform Control';
+    activeBoardAccent = null;
   } else if (activeSection === 'audit') {
     breadcrumbParent = 'Governance';
     breadcrumbCurrent = 'Audit & Database';
@@ -339,6 +364,8 @@ function OncoBoardShell() {
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         hasLiveMeeting={meetings.some((m) => m.roomStatus === 'Live')}
+        pendingApprovals={pendingApprovals}
+        institutionName={platform.institutionName}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -351,6 +378,20 @@ function OncoBoardShell() {
           onOpenNewCase={canCreate ? () => setNewCaseOpen(true) : undefined}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
+
+        {activeClinician && platform.announcement.active && platform.announcement.text && (
+          <div
+            role="status"
+            className={`no-print flex items-start gap-2 px-4 sm:px-6 py-2.5 border-b text-xs ${platform.announcement.level === 'warning'
+              ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+              : 'bg-sky-50 dark:bg-sky-950/30 border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300'}`}
+          >
+            {platform.announcement.level === 'warning'
+              ? <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+              : <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" aria-hidden="true" />}
+            <p className="leading-relaxed">{platform.announcement.text}</p>
+          </div>
+        )}
 
         <main className="flex-1 min-w-0">
           {bootError ? (
@@ -379,13 +420,20 @@ function OncoBoardShell() {
               <h2 className="font-display text-sm font-semibold text-ink">Change Temporary Password</h2>
               <button type="button" className={SECONDARY_BUTTON} onClick={() => setAuthModalOpen(true)}>Open My Account</button>
             </section>
+          ) : activeSection === 'admin' && adminAllowed && activeClinician ? (
+            <AdminView
+              key={activeClinician.id}
+              actor={activeClinician}
+              onChanged={() => void api.getSession().then(({ clinician }) => loadWorkspace(clinician)).catch(() => undefined)}
+              onOpenSection={handleSelectSection}
+            />
           ) : activeSection === 'clinicians' && cliniciansAllowed && activeClinician ? (
             <CliniciansView key={activeClinician.id} actor={activeClinician} onChanged={() => void loadWorkspace(activeClinician).catch(() => undefined)} />
-          ) : activeClinician && !activeClinician.accessApproved && activeSection !== 'audit' ? (
+          ) : activeClinician && !activeClinician.accessApproved && !activeClinician.isAccessAdmin && activeSection !== 'audit' ? (
             <section aria-label="Account access" className="mx-4 mt-6 rounded-lg bg-panel border border-hairline p-5 space-y-4">
-              <h2 className="font-display text-sm font-semibold text-ink">{activeClinician.isAccessAdmin ? 'Access Administration' : 'Clinical access pending'}</h2>
-              <p className="text-xs text-ink-muted">{activeClinician.isAccessAdmin ? 'Open Clinicians to verify specialties and manage board access.' : 'An access administrator must approve your specialty and assign a board.'}</p>
-              <button type="button" className={SECONDARY_BUTTON} onClick={() => activeClinician.isAccessAdmin ? handleSelectSection('clinicians') : setAuthModalOpen(true)}>{activeClinician.isAccessAdmin ? 'Open Clinicians' : 'Open Account'}</button>
+              <h2 className="font-display text-sm font-semibold text-ink">Clinical access pending</h2>
+              <p className="text-xs text-ink-muted">An access administrator must approve your specialty and assign a board.</p>
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => setAuthModalOpen(true)}>Open Account</button>
             </section>
           ) : (
             <PageTransition viewKey={pageViewKey}>
@@ -417,12 +465,12 @@ function OncoBoardShell() {
                 />
               ) : activeSection === 'analytics' ? (
                 <ClinicalAnalyticsView
-                  canExport={canCreate}
-                  permittedBoards={activeClinician?.boards ?? []}
+                  canExport={canCreate || adminAllowed}
+                  permittedBoards={overseesBoards}
                   cases={cases}
                   meetings={meetings}
                   theme={theme}
-                  selectedOrgan={selectedOrgan !== 'All' && activeClinician?.boards.includes(selectedOrgan) ? selectedOrgan : 'All'}
+                  selectedOrgan={selectedOrgan !== 'All' && overseesBoards.includes(selectedOrgan) ? selectedOrgan : 'All'}
                   onSelectOrgan={setSelectedOrgan}
                   onOpenBoardInRegistry={(board) => {
                     setSelectedOrgan(board);
@@ -445,7 +493,7 @@ function OncoBoardShell() {
                   onEnterLiveRoom={handleEnterLiveMeeting}
                   loading={loading}
                 />
-              ) : activeSection === 'live-board' && activeMeeting ? (
+              ) : activeSection === 'live-board' && activeMeeting && activeClinician?.accessApproved ? (
                 <LiveBoardRoom
                   key={activeMeeting.id + tokenVersion}
                   meeting={activeMeeting}
@@ -466,8 +514,8 @@ function OncoBoardShell() {
                     </div>
                   ) : (
                     <>
-                      <p className="text-sm font-medium text-ink">No board meeting available</p>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Schedule a tumour board in Board Schedule to open its live room.</p>
+                      <p className="text-sm font-medium text-ink">{activeClinician?.accessApproved ? 'No board meeting available' : 'The live room is for clinicians'}</p>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{activeClinician?.accessApproved ? 'Schedule a tumour board in Board Schedule to open its live room.' : 'Review sessions and agendas in Board Schedule. Voting and sign-off happen in the live room.'}</p>
                       <button type="button" className={`mt-4 ${SECONDARY_BUTTON}`} onClick={() => handleSelectSection('meetings')}>Open Board Schedule</button>
                     </>
                   )}
@@ -482,7 +530,7 @@ function OncoBoardShell() {
 
       <NewCaseModal
         key={activeClinician?.id}
-        boards={activeClinician?.boards ?? []}
+        boards={(activeClinician?.boards ?? []).filter(isActiveBoard)}
         clinicians={clinicians}
         open={newCaseOpen && canCreate}
         onClose={() => setNewCaseOpen(false)}
@@ -503,7 +551,7 @@ function OncoBoardShell() {
           setOpenCaseId(null);
           setSelectedOrgan('All');
           setCases([]); setArchivedCases([]); setMeetings([]); setArchivedMeetings([]); setClinicians([]);
-          setActiveSection(clinician.isAccessAdmin && !clinician.mustChangePassword ? 'clinicians'
+          setActiveSection(clinician.isAccessAdmin && !clinician.mustChangePassword ? 'admin'
             : clinician.accessApproved && clinician.isChair && !clinician.mustChangePassword ? 'meetings' : 'registry');
           setBootError(null);
           // Without this the empty registry text shows for the several seconds the first load takes.

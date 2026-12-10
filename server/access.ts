@@ -1,7 +1,7 @@
 import type { Clinician, MdtMeeting, PatientCase } from '../src/types';
 import { db, mapCaseRow, mapMeetingRow } from './db';
 
-export { canReadCase, isActingChair, isCoordinator, isRadiologist, isSpecialist, leadsCase, managesBoard, managesMeeting, readMeeting } from '../src/lib/access';
+export { archivesBoard, canReadCase, isActingChair, isCoordinator, isRadiologist, isSpecialist, leadsCase, managesBoard, managesMeeting, readMeeting } from '../src/lib/access';
 import { canReadCase, readMeeting } from '../src/lib/access';
 
 export async function loadCase(id: string, lock = false): Promise<PatientCase | null> {

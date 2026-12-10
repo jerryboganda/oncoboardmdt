@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { FORM_CONTROL, FORM_LABEL, isSpecialist } from '../lib/access';
 import { X } from 'lucide-react';
+import { usesLungStaging } from '../lib/boardRegistry';
 import { deriveStageGroup } from '../lib/clinicalRules';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
@@ -39,8 +40,8 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
 
   const board = boards.find((item) => item === organBoard) ?? boards[0];
   const boardToken = getOrganBoardTheme(board ?? 'Multi-Organ');
-  // The AJCC lung group is only derived for Thoracic; every other board records the group as typed.
-  const isThoracic = board === 'Thoracic';
+  // The AJCC lung group is only derived for boards on the lung staging profile; every other board records the group as typed.
+  const isThoracic = Boolean(board) && usesLungStaging(board);
   const estimatedStage = board ? deriveStageGroup(tnmT, tnmN, tnmM, board) : 'Not staged';
 
   const resetForm = () => {

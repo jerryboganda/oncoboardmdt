@@ -1,8 +1,15 @@
 import type {
+  AdminOverview,
+  AdminSecurity,
   AiDicomImpressionResult,
   AiMinutesResult,
   AiSynthesisResult,
   AuditLogEntry,
+  AuditPage,
+  BoardRecord,
+  DeletedClinician,
+  PlatformSettings,
+  RegistrationState,
   CaseMessage,
   CaseStatus,
   CaseUrgency,
@@ -143,6 +150,75 @@ export const api = {
   updateAccess: (id: string, payload: { specialty: SpecialtyRole; approved: boolean; chair: boolean; boards: OrganBoard[] }) =>
     requestJson<{ clinician: Clinician }>(`/api/auth/clinicians/${encodeURIComponent(id)}/access`, {
       method: 'PATCH', body: JSON.stringify(payload),
+    }),
+
+  unlockClinician: (id: string) =>
+    requestJson<{ ok: true }>(`/api/auth/clinicians/${encodeURIComponent(id)}/unlock`, { method: 'POST' }),
+
+  updateClinicianProfile: (id: string, payload: { fullName: string; title: string; email: string }) =>
+    requestJson<{ clinician: Clinician }>(`/api/auth/clinicians/${encodeURIComponent(id)}/profile`, {
+      method: 'PATCH', body: JSON.stringify(payload),
+    }),
+
+  // Boards and settings every signed-in clinician reads; the administration calls below need a master administrator.
+  getMeta: () => requestJson<{ boards: BoardRecord[]; settings: PlatformSettings }>('/api/meta'),
+
+  getAdminOverview: () => requestJson<AdminOverview>('/api/admin/overview'),
+
+  createBoard: (payload: Pick<BoardRecord, 'name' | 'description' | 'hue' | 'dicomPreset' | 'staging'>) =>
+    requestJson<{ boards: BoardRecord[] }>('/api/admin/boards', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updateBoard: (name: string, payload: Partial<Pick<BoardRecord, 'name' | 'description' | 'hue' | 'dicomPreset' | 'staging'>>) =>
+    requestJson<{ boards: BoardRecord[] }>(`/api/admin/boards/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  archiveBoard: (name: string) =>
+    requestJson<{ boards: BoardRecord[] }>(`/api/admin/boards/${encodeURIComponent(name)}/archive`, { method: 'POST' }),
+
+  restoreBoard: (name: string) =>
+    requestJson<{ boards: BoardRecord[] }>(`/api/admin/boards/${encodeURIComponent(name)}/restore`, { method: 'POST' }),
+
+  reorderBoards: (names: string[]) =>
+    requestJson<{ boards: BoardRecord[] }>('/api/admin/boards-order', { method: 'POST', body: JSON.stringify({ names }) }),
+
+  getAdminSettings: () => requestJson<{ settings: PlatformSettings; registration: RegistrationState }>('/api/admin/settings'),
+
+  updateSettings: (payload: Partial<Omit<PlatformSettings, 'announcement'>> & { announcement?: PlatformSettings['announcement'] }) =>
+    requestJson<{ settings: PlatformSettings }>('/api/admin/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  setRegistrationOpen: (open: boolean) =>
+    requestJson<{ registration: RegistrationState }>('/api/admin/registration', { method: 'POST', body: JSON.stringify({ open }) }),
+
+  rotateRegistrationCode: () =>
+    requestJson<{ code: string; registration: RegistrationState }>('/api/admin/registration/rotate', { method: 'POST' }),
+
+  removeRegistrationCode: () =>
+    requestJson<{ registration: RegistrationState }>('/api/admin/registration/code', { method: 'DELETE' }),
+
+  getAdminSecurity: () => requestJson<AdminSecurity>('/api/admin/security'),
+
+  revokeSessions: (target: { clinicianId: string } | { all: true }) =>
+    requestJson<{ ok: true; count: number }>('/api/admin/sessions/revoke', { method: 'POST', body: JSON.stringify(target) }),
+
+  setClinicianAdmin: (id: string, admin: boolean) =>
+    requestJson<{ ok: true }>(`/api/admin/admins/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ admin }) }),
+
+  getDeletedClinicians: () => requestJson<{ clinicians: DeletedClinician[] }>('/api/admin/deleted-clinicians'),
+
+  searchAudit: (filters: { q?: string; resourceType?: string; action?: string; from?: string; to?: string; limit?: number; offset?: number; facets?: boolean }) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) if (value !== undefined && value !== '' && value !== false) query.set(key, value === true ? '1' : String(value));
+    return requestJson<AuditPage>(`/api/admin/audit?${query}`);
+  },
+
+  exportAudit: (filters: { q?: string; resourceType?: string; action?: string; from?: string; to?: string }) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+    return requestJson<{ text: string; rows: number }>(`/api/admin/audit/export?${query}`);
+  },
+
+  reassignCaseLead: (id: string, leadClinicianId: string) =>
+    requestJson<{ patientCase: PatientCase }>(`/api/cases/${encodeURIComponent(id)}/lead`, {
+      method: 'POST', body: JSON.stringify({ leadClinicianId }),
     }),
 
   exportAnalytics: (board: OrganBoard | 'All', timeframe: import('../lib/clinicalAnalytics').AnalyticsTimeframe) =>

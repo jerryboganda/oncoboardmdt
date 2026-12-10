@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArchiveRestore, ArrowRight, Calendar, ChevronRight, Radio, Search } from 'lucide-react';
+import { useBoardRegistry } from '../hooks/usePlatform';
 import { filterPatientCases } from '../lib/clinicalRules';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
-import { managesBoard, PRIMARY_BUTTON } from '../lib/access';
+import { archivesBoard, PRIMARY_BUTTON } from '../lib/access';
 import type { Clinician } from '../types';
 import type { CaseStatus, CaseUrgency, MdtMeeting, OrganBoard, PatientCase } from '../types';
 import { AnimatedNumber, SlidingHighlight } from './MotionPrimitives';
@@ -25,8 +26,6 @@ interface DashboardViewProps {
   clinician: Clinician | null;
   loading: boolean;
 }
-
-const BOARDS: (OrganBoard | 'All')[] = ['All', 'Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'];
 
 function urgencyColor(urgency: CaseUrgency): string {
   switch (urgency) {
@@ -58,6 +57,10 @@ function getRoleWorkflowState(
   meetings: MdtMeeting[],
 ): { label: string; pending: boolean; actionLabel: string } {
   if (!clinician) return { label: 'Read Only', pending: false, actionLabel: 'Open Dossier' };
+  // A master administrator without clinical access oversees every case but never works one.
+  if (clinician.isAccessAdmin && !clinician.accessApproved) {
+    return { label: c.consensus ? 'Consensus Locked' : 'Administrator Oversight', pending: false, actionLabel: 'Open Dossier' };
+  }
   if (c.consensus) {
     return {
       label: 'Consensus Locked',
@@ -130,6 +133,11 @@ export function DashboardView({
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const { pushToast } = useToast();
+  const registry = useBoardRegistry();
+  // Archived boards stay filterable while they still hold cases.
+  const boardTabs: (OrganBoard | 'All')[] = ['All', ...registry
+    .filter((record) => !record.archivedAt || cases.some((item) => item.organBoard === record.name) || archivedCases.some((item) => item.organBoard === record.name))
+    .map((record) => record.name)];
   const showArchived = statusFilter === 'Archived';
 
   const filteredCases = useMemo(() => {
@@ -197,6 +205,8 @@ export function DashboardView({
   }, [meetings]);
   const liveMeeting = upcomingMeetings.find((m) => m.roomStatus === 'Live') ?? upcomingMeetings[0] ?? null;
   const liveBoardToken = liveMeeting ? getOrganBoardTheme(liveMeeting.organBoard) : null;
+  // A master administrator without a clinical role reads the boards but does not join the live room.
+  const overseer = Boolean(clinician?.isAccessAdmin && !clinician.accessApproved);
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-6">
@@ -238,7 +248,7 @@ export function DashboardView({
                 Chair: {liveMeeting.chairName} · Real-time DICOM slice sync, specialty consensus voting, and AI minutes enabled
               </p>
             </div>
-            <motion.button
+            {!overseer && <motion.button
               type="button"
               whileHover={{ y: -1 }}
               whileTap={{ scale: 0.97 }}
@@ -251,7 +261,7 @@ export function DashboardView({
                 className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
                 aria-hidden="true"
               />
-            </motion.button>
+            </motion.button>}
           </div>
         </section>
       )}
@@ -319,20 +329,24 @@ export function DashboardView({
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-display font-semibold text-ink">{clinician.specialty}</span>
+              <span className="font-display font-semibold text-ink">{overseer ? 'Platform Administrator' : clinician.specialty}</span>
               {clinician.isChair && (
                 <>
                   <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
                   <span className="text-emerald-700 dark:text-emerald-400 font-medium">Board Chair</span>
                 </>
               )}
-              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400 font-medium">
-                {rolePendingCount} {rolePendingCount === 1 ? 'case' : 'cases'} awaiting your action
-              </span>
+              {!overseer && <>
+                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400 font-medium">
+                  {rolePendingCount} {rolePendingCount === 1 ? 'case' : 'cases'} awaiting your action
+                </span>
+              </>}
             </div>
             <p className="text-xs text-ink-muted mt-0.5 truncate">
-              {clinician.specialty === 'MDT Coordinator'
+              {overseer
+                ? 'Read-only oversight of every board. Open a case to archive it or reassign its lead; boards, access and settings are in Administration.'
+                : clinician.specialty === 'MDT Coordinator'
                 ? 'Manage intake readiness, assign case leads, schedule tumour boards, and archive completed cases.'
                 : clinician.specialty === 'Diagnostic Radiology'
                   ? 'Review DICOM studies, record calibrated RECIST 1.1 measurements, and sync live board slices.'
@@ -353,7 +367,7 @@ export function DashboardView({
                 ['all', `All Cases (${cases.length})`],
                 ['mine', `My Action Queue (${rolePendingCount})`],
               ] as const
-            ).map(([id, label]) => {
+            ).filter(([id]) => !overseer || id === 'all').map(([id, label]) => {
               const active = queueScope === id;
               return (
                 <button
@@ -390,7 +404,7 @@ export function DashboardView({
             aria-label="Filter by Organ Tumour Board"
             className="flex items-center gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-900 overflow-x-auto"
           >
-            {BOARDS.map((board) => {
+            {boardTabs.map((board) => {
               const active = selectedOrgan === board;
               const token = getOrganBoardTheme(board);
               return (
@@ -647,7 +661,7 @@ export function DashboardView({
                             type="button"
                             whileTap={{ scale: 0.96 }}
                             disabled={restoringId === c.id}
-                            hidden={!clinician || !managesBoard(clinician, c.organBoard)} onClick={() => handleRestore(c)}
+                            hidden={!clinician || !archivesBoard(clinician, c.organBoard)} onClick={() => handleRestore(c)}
                             aria-label={`${restoringId === c.id ? 'Restoring' : 'Restore Case'} ${c.mrn}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap disabled:opacity-50"
                           >

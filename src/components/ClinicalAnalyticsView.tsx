@@ -17,14 +17,13 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  ALL_ORGAN_BOARDS,
   buildDiagnosisTrendsByOrgan,
   buildMdtThroughputSeries,
   buildProcessingTimeMetrics,
   computeAnalyticsKpis,
-  SLA_TARGET_HOURS,
   type AnalyticsTimeframe,
 } from '../lib/clinicalAnalytics';
+import { useBoardRegistry, usePlatformSettings } from '../hooks/usePlatform';
 import { api } from '../services/api';
 import { getOrganBoardHex, getOrganBoardTheme } from '../lib/organPalette';
 import type { MdtMeeting, OrganBoard, PatientCase } from '../types';
@@ -48,8 +47,6 @@ const TIMEFRAMES: { id: AnalyticsTimeframe; label: string }[] = [
   { id: '90d', label: '90 Days' },
   { id: '6m', label: '6 Months' },
 ];
-
-const BOARDS_FILTER: (OrganBoard | 'All')[] = ['All', ...ALL_ORGAN_BOARDS];
 
 interface TooltipPayloadItem {
   name?: string;
@@ -107,6 +104,8 @@ export function ClinicalAnalyticsView({
   loading,
 }: ClinicalAnalyticsViewProps) {
   const { pushToast } = useToast();
+  const registry = useBoardRegistry();
+  const { slaTargetHours, urgentSlaHours } = usePlatformSettings();
   const [timeframe, setTimeframe] = useState<AnalyticsTimeframe>('6m');
   const [trendMode, setTrendMode] = useState<'stacked' | 'lines'>('stacked');
   const [turnaroundMode, setTurnaroundMode] = useState<'all' | 'urgent'>('all');
@@ -126,16 +125,11 @@ export function ClinicalAnalyticsView({
       slaWarning: isDark ? '#FBBF24' : '#D97706',
       slaBreach: isDark ? '#FB7185' : '#DC2626',
       mutedBar: isDark ? '#334155' : '#CBD5E1',
-      boards: {
-        Thoracic: getOrganBoardHex('Thoracic', isDark),
-        Neuro: getOrganBoardHex('Neuro', isDark),
-        Breast: getOrganBoardHex('Breast', isDark),
-        GI: getOrganBoardHex('GI', isDark),
-        Heme: getOrganBoardHex('Heme', isDark),
-      } as Record<OrganBoard, string>,
     }),
     [isDark],
   );
+  // Boards share five hues, so a series colour is resolved per board name from the registry.
+  const boardHex = (board: OrganBoard) => getOrganBoardHex(board, isDark);
 
   const visibleBoards = useMemo(
     () => selectedOrgan === 'All' ? permittedBoards : permittedBoards.filter((board) => selectedOrgan === board),
@@ -153,14 +147,20 @@ export function ClinicalAnalyticsView({
     [scopedCases, meetings, timeframe, visibleBoards],
   );
 
+  // Series keys are prefixed so a board can never collide with the "period" axis key.
+  const trendRows = useMemo(
+    () => diagnosisTrends.map((point) => ({ period: point.period, ...Object.fromEntries(Object.entries(point.byBoard).map(([name, count]) => [`board:${name}`, count])) })),
+    [diagnosisTrends],
+  );
+
   const processingMetrics = useMemo(
-    () => buildProcessingTimeMetrics(scopedCases, meetings, timeframe, undefined, visibleBoards),
-    [scopedCases, meetings, timeframe, visibleBoards],
+    () => buildProcessingTimeMetrics(scopedCases, meetings, timeframe, undefined, visibleBoards, slaTargetHours),
+    [scopedCases, meetings, timeframe, visibleBoards, slaTargetHours],
   );
 
   const kpis = useMemo(
-    () => computeAnalyticsKpis(scopedCases, meetings, selectedOrgan, timeframe, undefined, visibleBoards),
-    [scopedCases, meetings, selectedOrgan, timeframe, visibleBoards],
+    () => computeAnalyticsKpis(scopedCases, meetings, selectedOrgan, timeframe, undefined, visibleBoards, slaTargetHours),
+    [scopedCases, meetings, selectedOrgan, timeframe, visibleBoards, slaTargetHours],
   );
 
   const handleExportCsv = async () => {
@@ -185,7 +185,7 @@ export function ClinicalAnalyticsView({
     });
   };
 
-  const slaLimit = turnaroundMode === 'urgent' ? 36 : SLA_TARGET_HOURS;
+  const slaLimit = turnaroundMode === 'urgent' ? urgentSlaHours : slaTargetHours;
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-6">
@@ -263,7 +263,7 @@ export function ClinicalAnalyticsView({
           aria-label="Organ Board Scope"
           className="flex items-center gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-900 border border-hairline overflow-x-auto max-w-full"
         >
-          {BOARDS_FILTER.filter((board) => board === 'All' || permittedBoards.includes(board)).map((board) => {
+          {(['All', ...registry.map((record) => record.name).filter((name) => permittedBoards.includes(name))] as (OrganBoard | 'All')[]).map((board) => {
             const active = selectedOrgan === board;
             const token = getOrganBoardTheme(board);
             return (
@@ -575,7 +575,7 @@ export function ClinicalAnalyticsView({
                     const value =
                       turnaroundMode === 'urgent' ? entry.urgentAvgHours : entry.avgHours;
                     const isDimmed = selectedOrgan !== 'All' && selectedOrgan !== entry.board;
-                    let fill = palette.boards[entry.board];
+                    let fill = boardHex(entry.board);
                     if (isDimmed) {
                       fill = palette.mutedBar;
                     } else if (value > slaLimit) {
@@ -650,7 +650,7 @@ export function ClinicalAnalyticsView({
               <span key={board} className="inline-flex items-center gap-1.5">
                 <span
                   className="h-2.5 w-2.5 rounded-xs"
-                  style={{ backgroundColor: palette.boards[board] }}
+                  style={{ backgroundColor: boardHex(board) }}
                   aria-hidden="true"
                 />
                 <span>{board} Oncology</span>
@@ -661,7 +661,7 @@ export function ClinicalAnalyticsView({
           <div className="w-full h-[300px]" data-testid="chart-diagnosis-trends">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
-                data={diagnosisTrends}
+                data={trendRows}
                 margin={{ top: 8, right: 12, left: -12, bottom: 4 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
@@ -681,11 +681,11 @@ export function ClinicalAnalyticsView({
                   <Area
                     key={board}
                     type="monotone"
-                    dataKey={board}
+                    dataKey={`board:${board}`}
                     name={`${board} Board`}
                     stackId={trendMode === 'stacked' ? 'organStack' : undefined}
-                    stroke={palette.boards[board]}
-                    fill={palette.boards[board]}
+                    stroke={boardHex(board)}
+                    fill={boardHex(board)}
                     fillOpacity={trendMode === 'stacked' ? (isDark ? 0.24 : 0.18) : 0.04}
                     strokeWidth={2}
                     activeDot={{ r: 4.5 }}
@@ -782,7 +782,7 @@ export function ClinicalAnalyticsView({
           <div className="px-4 py-3 border-t border-hairline text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
             <span>Target MDT turnaround SLA</span>
             <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-              &le; {SLA_TARGET_HOURS}h Standard · &le; 36h Urgent
+              &le; {slaTargetHours}h Standard · &le; {urgentSlaHours}h Urgent
             </span>
           </div>
         </section>

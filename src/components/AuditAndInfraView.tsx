@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Database, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import type { AuditLogEntry, DbSystemInfo } from '../types';
+import { AdminAuditPanel } from './admin/AdminAuditPanel';
 import { AnimatedNumber } from './MotionPrimitives';
 
 export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
@@ -12,6 +13,8 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
 
   // Audit trail and system status load independently: one failing must not hide the other.
   useEffect(() => {
+    // The master administrator searches the full platform log in AdminAuditPanel instead.
+    if (showSystem) { setLoading(false); return; }
     let active = true;
     setLoading(true);
     setAuditError(false);
@@ -148,8 +151,10 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
         )}
       </section>}
 
+      {showSystem && <AdminAuditPanel />}
+
       {/* Immutable Clinical Audit Trail */}
-      <section className="rounded-lg bg-panel border border-hairline overflow-hidden">
+      {!showSystem && <section className="rounded-lg bg-panel border border-hairline overflow-hidden">
         <div className="px-5 py-4 border-b border-hairline flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
@@ -226,7 +231,7 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
             </tbody>
           </table>
         </div>
-      </section>
+      </section>}
     </div>
   );
 }

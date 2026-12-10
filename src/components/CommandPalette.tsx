@@ -7,6 +7,8 @@ import {
   type CommandActionPayload,
   type CommandCategory,
 } from '../lib/commandSearch';
+import { useBoardRegistry } from '../hooks/usePlatform';
+import { isActiveBoard } from '../lib/boardRegistry';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { canAudit, canManageClinicians, isCoordinator } from '../lib/access';
 import type { Clinician, MdtMeeting, PatientCase } from '../types';
@@ -43,17 +45,23 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const keyNavRef = useRef(false);
+  const registry = useBoardRegistry();
 
   const allItems = useMemo(
     () => buildCommandItems(cases, meetings, theme).filter(({ action }) => {
       if (action.type === 'new-case') return clinician && !clinician.mustChangePassword && isCoordinator(clinician);
       if (action.type === 'navigate-section') return clinician && !clinician.mustChangePassword
         && (action.section === 'audit' ? canAudit(clinician)
-          : action.section === 'clinicians' ? canManageClinicians(clinician) : clinician.accessApproved);
-      if (action.type === 'filter-board') return clinician?.boards.includes(action.board) || cases.some((item) => item.organBoard === action.board);
+          : action.section === 'clinicians' ? canManageClinicians(clinician)
+            : action.section === 'admin' ? clinician.isAccessAdmin
+              : action.section === 'live-board' ? clinician.accessApproved : clinician.accessApproved || clinician.isAccessAdmin);
+      if (action.type === 'filter-board') {
+        return action.board === 'All' || cases.some((item) => item.organBoard === action.board)
+          || (isActiveBoard(action.board) && (clinician?.isAccessAdmin || clinician?.boards.includes(action.board)));
+      }
       return true;
     }),
-    [cases, meetings, theme, clinician],
+    [cases, meetings, theme, clinician, registry],
   );
 
   const filtered = useMemo(
@@ -212,7 +220,7 @@ export function CommandPalette({
                     No matching clinical cases or commands found.
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Try searching by MRN (e.g. ONC-2026-4102), gene (EGFR, HER2), or board name (Thoracic, Neuro).
+                    Try searching by MRN (e.g. ONC-2026-4102), gene (EGFR, HER2), or a board name.
                   </p>
                 </div>
               ) : (

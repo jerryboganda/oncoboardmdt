@@ -1,10 +1,11 @@
 # OncoBoard MDT — UI/UX Design System (FROZEN)
 
-**Version 1.5 · 2026-12-11 · Authority: the project owner, delegating amendments to the agent (§13).**
+**Version 1.6 · 2026-12-11 · Authority: the project owner, delegating amendments to the agent (§13).**
 This file is the single source of truth for every pixel, word, and motion in the app. It was extracted from the shipped code (not invented). If code and this file disagree, **this file wins for all new work**.
 *v1.1 (owner-approved): global keyboard-focus rules, semantic neutral tokens (`bg-panel`, `text-ink`, …) wired to the `index.css` variables, organ hues reserved to `organPalette.ts`, `text-[13px]` removed.*
 *v1.2 (owner decision): all linting, automated tests and the design-guard script were deleted. Every rule in this file still applies; compliance is by agent diligence plus the owner's live review (see `AGENTS.md` §1).*
 *v1.3 (owner-approved, 2026-11-21): §16 adds the marketing website (`site/`, served at `/`) as a separately scoped surface with its own bolder rules. §1–§15 still govern the clinical app (served at `/app`) unchanged.*
+*v1.6 (agent amendment, 2026-12-11): organ boards become administrator-managed data (§3.5) and the Administration screens (Platform Control) are documented as compositions of existing recipes (§3.4 announcement banner, §6 icons, §7 `admin-tab`, §9 names). No new colour family, font, size, radius, shadow, icon set or dependency. See §13.1.*
 *v1.5 (agent amendment, 2026-12-11): `SpringModal` gains focus management and an optional `dismissible` prop; `index.css` / `index.html` apply the documented Dark Radiology default before first paint and honour reduced motion for smooth scroll and skeleton pulse. No new token, colour, size, radius, shadow, icon or dependency. See §13.1.*
 *v1.4 (owner-approved, 2026-12-11): §13 rewritten — design-system amendments are decided, logged and shipped by the agent instead of requested from the owner, so the delivery loop never waits on a human (`AGENTS.md` §1.3). No token, recipe or rule in §1–§12, §14–§16 changed.*
 
@@ -109,6 +110,7 @@ Light uses `-700`, dark uses `-400` (AA contrast). Status is always also a **tex
 - Error: `p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300`
 - Success: `p-3 rounded-md bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300`
 - Warning/disclaimer: plain `text-[11px] text-amber-700 dark:text-amber-400` line under a `border-t`.
+- **Announcement banner** (administrator notice above every screen, `role="status"`, `no-print`): full-width row `flex items-start gap-2 px-4 sm:px-6 py-2.5 border-b text-xs` with a `h-3.5 w-3.5` icon (`Info` / `AlertTriangle`). Information: `bg-sky-50 dark:bg-sky-950/30 border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-300`. Warning: `bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300`. It is the success alert-box recipe stretched to the page width; the level is also stated by the icon, never by colour alone.
 
 **KPI strip colours (swatch + value):** queue = neutral (`bg-slate-500 dark:bg-slate-400`, value `text-ink`) · urgent = rose · biomarkers = accent (`bg-blue-700 dark:bg-sky-400`, value `text-blue-700 dark:text-sky-400`) · consensus = emerald. Never use an organ hue (violet/pink) for a non-organ meaning.
 
@@ -128,7 +130,7 @@ Token fields and their one job each: `swatchClass` (marker square, progress bar)
 
 **Expression of organ colour (the only allowed ways):** 8 px swatch square; 2 px top rule on a card; active tab/segment tint; board-name text; chart series. **Not allowed:** coloured card backgrounds, thick left-edge bars, filled colour badges.
 
-Adding/changing a board = edit `types.ts` + `organPalette.ts` together, keeping each board's hex unique and its classes light/dark paired.
+**Boards are administrator-managed data (v1.6).** The master administrator adds, renames, recolours, orders and archives boards in Platform Control → Boards; the table above lists the five seeded defaults. Each board is assigned one of five hues (`sky`, `violet`, `pink`, `amber`, `emerald`) from `BOARD_HUE_PALETTE` in `organPalette.ts`, which holds the only class strings and hex values. A sixth board therefore reuses a hue; identity is always the swatch together with the board name, never the hue alone, and charts list the board name in the legend and tooltip. A board the registry does not know falls back to the Multi-Organ colour. Never hand-write a board colour; adding a hue means editing `organPalette.ts` and this section together.
 
 ### 3.6 Chart palette (Recharts; hex because SVG attrs can't take classes)
 Computed in-component from `theme`: grid `#1E293B`/`#E2E8F0`; axis text `#94A3B8`/`#475569`; cases `#38BDF8`/`#1D4ED8`; consensus `#34D399`/`#059669`; sessions line `#FBBF24`/`#D97706`; SLA line + breach `#FB7185`/`#DC2626`; SLA nominal `#38BDF8`/`#0284C7`; muted bar `#334155`/`#CBD5E1`; cursor fill `rgba(56,189,248,.08)`/`rgba(29,78,216,.06)`. Organ series use `getOrganBoardHex`.
@@ -193,7 +195,7 @@ Nothing above `text-2xl`. The only arbitrary px sizes allowed are `text-[10px]` 
 - Sizes: `h-3.5 w-3.5` default inside controls/labels · `h-4 w-4` nav, primary buttons, topbar, search · `h-5 w-5` menu/close in modal & drawer · `h-8 w-8 rounded-md` tile for brand/avatar (icon `h-4 w-4`).
 - Colour: inherits text; affordance chevrons `text-slate-400`; Sun `text-amber-400`, Moon `text-slate-600`.
 - Keyboard glyph text (⌘ ↑ ↓ ↵) is allowed in `kbd`/hints. **No emoji anywhere.**
-- Existing mapping to reuse: Case Registry `ClipboardList`, Analytics `BarChart3`, Schedule `CalendarClock`, Live Room `Radio`, Audit `Database`, Search `Search`, Close `X`, Delete `Trash2`, Success `CheckCircle2`, Info `Info`, Warning `AlertTriangle`, Next `ChevronRight`/`ArrowRight`, Export `Download`, AI `Sparkles`, Add `Plus`, Theme `Sun`/`Moon`.
+- Existing mapping to reuse: Case Registry `ClipboardList`, Analytics `BarChart3`, Schedule `CalendarClock`, Live Room `Radio`, Audit `Database`, Search `Search`, Close `X`, Delete `Trash2`, Success `CheckCircle2`, Info `Info`, Warning `AlertTriangle`, Next `ChevronRight`/`ArrowRight`, Export `Download`, AI `Sparkles`, Add `Plus`, Theme `Sun`/`Moon`, Administration `Settings`, Edit `Pencil`, Archive `Archive` / Restore `ArchiveRestore`, Reorder `ArrowUp`/`ArrowDown`, Unlock `LockOpen`, Sign out `LogOut`, Reassign lead `UserCog`, Bulk approve `ListChecks`, Deleted accounts `UserX`, Remove administrator `ShieldMinus`.
 
 ---
 
@@ -207,7 +209,7 @@ Root: `<MotionConfig reducedMotion="user">` in `App.tsx` — never remove. **Ani
 | Interaction | Spec |
 |---|---|
 | View / tab-content change | `AnimatePresence mode="wait" initial={false}`; in `{opacity:0,y:6}` → `{1,0}`; out `{0,y:-4}` (dossier tabs 5 / -3); `VIEW_TRANSITION`. Use `PageTransition`. |
-| Segmented/tab/nav active indicator | `<SlidingHighlight layoutId="…"/>` — **unique `layoutId` per group**; prefix when a group renders twice (`desktop-`/`mobile-`). Existing: `sidebar workspace/organ`, `dashboard-organ-tab`, `analytics-timeframe`, `analytics-organ-scope`, `analytics-turnaround-mode`, `analytics-trend-mode`, `dossier-subtab`, `auth-mode-tab`, `dicom-tool-*`, `live-stage-tab`. |
+| Segmented/tab/nav active indicator | `<SlidingHighlight layoutId="…"/>` — **unique `layoutId` per group**; prefix when a group renders twice (`desktop-`/`mobile-`). Existing: `sidebar workspace/organ`, `dashboard-organ-tab`, `analytics-timeframe`, `analytics-organ-scope`, `analytics-turnaround-mode`, `analytics-trend-mode`, `dossier-subtab`, `admin-tab`, `auth-mode-tab`, `dicom-tool-*`, `live-stage-tab`. |
 | Press | `whileTap` scale **0.97** default · 0.96 small/inline · 0.985 full-width/list rows · 0.98 brand/cards |
 | Hover lift | `whileHover={{y:-2}}` on session cards · `y:-1` on CTA. Nothing else lifts. |
 | Table rows | enter `{opacity:0,y:4}`→`{1,0}`, 0.16 s, delay `min(idx*0.025, 0.15)` |
@@ -306,7 +308,7 @@ Always labelled ("AI Decision Support", "AI-Drafted …") and always end with th
 
 ## 9. Content & voice
 - **British clinical spelling**: "Tumour", "Oncology". Sentence-case helper text; Title Case for buttons/tabs/headings.
-- **Canonical names:** Case Registry · Clinical Analytics · Board Schedule · Live Board Room · Audit & Database · Patient Dossier · Clinical Workspaces · Organ Tumour Boards · New Patient Case · Clinical Light · Dark Radiology · Consensus Reached. Boards read "<Organ> Oncology" in nav/filters and "<Organ> Board" in labels.
+- **Canonical names:** Case Registry · Clinical Analytics · Board Schedule · Live Board Room · Audit & Database · Patient Dossier · Clinical Workspaces · Organ Tumour Boards · Administration · Platform Control · New Patient Case · Clinical Light · Dark Radiology · Consensus Reached. Boards read "<Organ> Oncology" in nav/filters and "<Organ> Board" in labels.
 - Buttons are verb-first ("Open Dossier", "Enter Live Board Room", "Save to Chart", "Export EHR Report"). No exclamation marks, no emoji, no marketing tone.
 - Clinical data formats stay as in the app: `ONC-2026-4102`, `AJCC T2b N2 M0 (Stage IIIA) · ECOG 1`, `EGFR p.Leu858Arg`, `PD-L1 65% TPS`, `24.5 mm · -103 HU`.
 
@@ -344,6 +346,7 @@ The project owner has delegated design-system decisions to the agent (`AGENTS.md
 - 2026-12-11 · §13 · Owner delegated design-system approval to the agent (`AGENTS.md` §1.3); protocol rewritten so changes are decided, logged and shipped rather than requested. · Enables fully automated delivery without owner gating.
 
 - 2026-12-11 · §8.5 · Documented icon-only clinician row actions and the persistent rose delete icon. · Makes account deletion identifiable before hover in both themes.
+- 2026-12-11 · §3.4, §3.5, §6, §7, §9 · Boards are administrator-managed (hue assigned from the five existing hues, repeats after five); announcement banner recipe composed from the alert boxes; Administration icons, `admin-tab` layoutId and canonical names added. Platform Control (Overview, Boards, Registration, Settings, Security) and the platform audit log are built only from §8.1 cards, §8.2 KPI strips, §8.3 segmented control, §8.5 buttons, §8.6 forms, §8.7 tables and §8.8 modals. · The master administrator could not add boards or manage registration, settings or sessions; the five boards were hard-coded.
 
 ## 14. Notes (deliberate; do not "fix")
 1. Tailwind v4 prefers `outline-hidden` over `outline-none` for forced-colours; the codebase (and `index.css`) uses `outline: none` on text fields — stay consistent until a single logged §13 change moves the whole app together.

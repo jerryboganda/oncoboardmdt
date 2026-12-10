@@ -47,8 +47,16 @@ interface LiveBoardRoomProps {
 const voteOptionsFor = (c: PatientCase): string[] => {
   const proposals = [...Object.values(c.contributions).map((item) => item?.recommendation), c.consensusDraft?.primaryRecommendation]
     .map((text) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)).filter(Boolean);
-  return [...new Set([...proposals, ...(DEFAULT_PATHWAY_OPTIONS[c.organBoard] ?? DEFAULT_PATHWAY_OPTIONS.Thoracic)])];
+  return [...new Set([...proposals, ...(DEFAULT_PATHWAY_OPTIONS[c.organBoard] ?? GENERIC_PATHWAY_OPTIONS)])];
 };
+
+// Boards the administrator adds have no tumour-specific pathways, so they never inherit another organ's options.
+const GENERIC_PATHWAY_OPTIONS: string[] = [
+  'Proceed with the Multidisciplinary Treatment Plan as Proposed',
+  'Further Workup Required Before a Treatment Decision',
+  'Clinical Trial Enrollment / Molecularly Guided Protocol',
+  'Best Supportive and Palliative Care',
+];
 
 const DEFAULT_PATHWAY_OPTIONS: Record<string, string[]> = {
   Thoracic: [

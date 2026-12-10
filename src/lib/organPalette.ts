@@ -1,4 +1,5 @@
-import type { OrganBoard } from '../types';
+import type { BoardHue, OrganBoard } from '../types';
+import { getBoardRecord } from './boardRegistry';
 
 export type BoardColorKey = OrganBoard | 'Multi-Organ' | 'All';
 
@@ -16,10 +17,12 @@ export interface OrganBoardColorToken {
   topRuleClass: string;
 }
 
-export const ORGAN_BOARD_PALETTE: Record<BoardColorKey, OrganBoardColorToken> = {
-  Thoracic: {
-    key: 'Thoracic',
-    label: 'Thoracic',
+type HueToken = Omit<OrganBoardColorToken, 'key' | 'label'>;
+
+// An administrator gives each board one of these five hues; they repeat once a sixth board exists.
+// The identity is always the swatch together with the board name, never the hue alone.
+export const BOARD_HUE_PALETTE: Record<BoardHue, HueToken> = {
+  sky: {
     lightHex: '#0284C7',
     darkHex: '#38BDF8',
     swatchClass: 'bg-sky-600 dark:bg-sky-400',
@@ -30,9 +33,7 @@ export const ORGAN_BOARD_PALETTE: Record<BoardColorKey, OrganBoardColorToken> = 
     activeSurfaceClass: 'bg-sky-50 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300',
     topRuleClass: 'bg-sky-600 dark:bg-sky-400',
   },
-  Neuro: {
-    key: 'Neuro',
-    label: 'Neuro',
+  violet: {
     lightHex: '#7C3AED',
     darkHex: '#A78BFA',
     swatchClass: 'bg-violet-600 dark:bg-violet-400',
@@ -43,9 +44,7 @@ export const ORGAN_BOARD_PALETTE: Record<BoardColorKey, OrganBoardColorToken> = 
     activeSurfaceClass: 'bg-violet-50 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300',
     topRuleClass: 'bg-violet-600 dark:bg-violet-400',
   },
-  Breast: {
-    key: 'Breast',
-    label: 'Breast',
+  pink: {
     lightHex: '#DB2777',
     darkHex: '#F472B6',
     swatchClass: 'bg-pink-600 dark:bg-pink-400',
@@ -56,9 +55,7 @@ export const ORGAN_BOARD_PALETTE: Record<BoardColorKey, OrganBoardColorToken> = 
     activeSurfaceClass: 'bg-pink-50 text-pink-800 dark:bg-pink-500/15 dark:text-pink-300',
     topRuleClass: 'bg-pink-600 dark:bg-pink-400',
   },
-  GI: {
-    key: 'GI',
-    label: 'GI',
+  amber: {
     lightHex: '#D97706',
     darkHex: '#FBBF24',
     swatchClass: 'bg-amber-600 dark:bg-amber-400',
@@ -69,9 +66,7 @@ export const ORGAN_BOARD_PALETTE: Record<BoardColorKey, OrganBoardColorToken> = 
     activeSurfaceClass: 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300',
     topRuleClass: 'bg-amber-600 dark:bg-amber-400',
   },
-  Heme: {
-    key: 'Heme',
-    label: 'Heme',
+  emerald: {
     lightHex: '#059669',
     darkHex: '#34D399',
     swatchClass: 'bg-emerald-600 dark:bg-emerald-400',
@@ -82,6 +77,11 @@ export const ORGAN_BOARD_PALETTE: Record<BoardColorKey, OrganBoardColorToken> = 
     activeSurfaceClass: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300',
     topRuleClass: 'bg-emerald-600 dark:bg-emerald-400',
   },
+};
+
+export const BOARD_HUES = Object.keys(BOARD_HUE_PALETTE) as BoardHue[];
+
+const COMBINED: Record<'Multi-Organ' | 'All', OrganBoardColorToken> = {
   'Multi-Organ': {
     key: 'Multi-Organ',
     label: 'Multi-Organ',
@@ -111,10 +111,14 @@ export const ORGAN_BOARD_PALETTE: Record<BoardColorKey, OrganBoardColorToken> = 
 };
 
 export function getOrganBoardTheme(board: BoardColorKey): OrganBoardColorToken {
-  return ORGAN_BOARD_PALETTE[board] ?? ORGAN_BOARD_PALETTE['Multi-Organ'];
+  if (board === 'Multi-Organ' || board === 'All') return COMBINED[board];
+  const record = getBoardRecord(board);
+  // A board the registry does not know (not loaded yet) reads as the neutral combined colour, never as a wrong organ.
+  return record ? { key: board, label: board, ...BOARD_HUE_PALETTE[record.hue] } : COMBINED['Multi-Organ'];
 }
 
 export function getOrganBoardHex(board: OrganBoard, isDark: boolean): string {
-  const token = ORGAN_BOARD_PALETTE[board];
+  const record = getBoardRecord(board);
+  const token = record ? BOARD_HUE_PALETTE[record.hue] : COMBINED['Multi-Organ'];
   return isDark ? token.darkHex : token.lightHex;
 }

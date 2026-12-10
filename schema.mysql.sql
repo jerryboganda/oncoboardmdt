@@ -169,3 +169,22 @@ CREATE TABLE IF NOT EXISTS dicom_files (
   data LONGBLOB NOT NULL,
   INDEX idx_dicom_case (case_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Organ boards are administrator-managed. The server seeds the five defaults on first start when this table is empty.
+CREATE TABLE IF NOT EXISTS boards (
+  name VARCHAR(48) PRIMARY KEY,
+  description VARCHAR(255) NOT NULL,
+  hue VARCHAR(16) NOT NULL,
+  dicom_preset VARCHAR(32) NOT NULL,
+  staging VARCHAR(24) NOT NULL,
+  sort_order INT NOT NULL,
+  archived_at VARCHAR(40) NULL,
+  created_at VARCHAR(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Platform settings ('general') and the registration switch and code hash ('registration'), edited in Platform Control.
+CREATE TABLE IF NOT EXISTS platform_settings (
+  setting_key VARCHAR(64) PRIMARY KEY,
+  setting_value TEXT NOT NULL,
+  updated_at VARCHAR(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

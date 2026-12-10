@@ -3,13 +3,16 @@ import type { Clinician, MdtMeeting, OrganBoard, PatientCase } from '../types';
 export const isCoordinator = (actor: Clinician) => actor.accessApproved && actor.specialty === 'MDT Coordinator';
 export const isSpecialist = (actor: Clinician) => actor.accessApproved && actor.specialty !== 'MDT Coordinator';
 export const isRadiologist = (actor: Clinician) => isSpecialist(actor) && actor.specialty === 'Diagnostic Radiology';
+// The master administrator oversees every board read-only; clinical writes still need a clinical role (see the /api gate in server.ts).
 export const canReadCase = (actor: Clinician, patientCase: Pick<PatientCase, 'organBoard' | 'referredBoards'>) =>
-  actor.accessApproved && actor.boards.some((board) => board === patientCase.organBoard || patientCase.referredBoards.includes(board));
+  actor.isAccessAdmin || (actor.accessApproved && actor.boards.some((board) => board === patientCase.organBoard || patientCase.referredBoards.includes(board)));
 export const managesBoard = (actor: Clinician, board: OrganBoard) => isCoordinator(actor) && actor.boards.includes(board);
+// Archiving and restoring a case or meeting is a board-coordinator action that the master administrator may also take.
+export const archivesBoard = (actor: Clinician, board: OrganBoard) => actor.isAccessAdmin || managesBoard(actor, board);
 export const managesMeeting = (actor: Clinician, meeting: MdtMeeting) =>
   meeting.participatingBoards.length > 0 && meeting.participatingBoards.every((board) => managesBoard(actor, board));
 export const readMeeting = (actor: Clinician, meeting: MdtMeeting) =>
-  actor.accessApproved && meeting.participatingBoards.some((board) => actor.boards.includes(board));
+  actor.isAccessAdmin || (actor.accessApproved && meeting.participatingBoards.some((board) => actor.boards.includes(board)));
 export const isActingChair = (actor: Clinician, meeting: MdtMeeting) =>
   isSpecialist(actor) && actor.isChair && meeting.participatingBoards.every((board) => actor.boards.includes(board)) && (meeting.actingChairId || meeting.chairId) === actor.id;
 export const leadsCase = (actor: Clinician, patientCase: PatientCase) => isSpecialist(actor) && patientCase.leadClinicianId === actor.id;

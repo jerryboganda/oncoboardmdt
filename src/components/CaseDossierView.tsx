@@ -10,9 +10,10 @@ import {
   MessageSquare,
   Scan,
   Sparkles,
+  UserCog,
   X,
 } from 'lucide-react';
-import { isRadiologist, isSpecialist, leadsCase, managesBoard } from '../lib/access';
+import { archivesBoard, FORM_CONTROL, FORM_LABEL, isRadiologist, isSpecialist, leadsCase, managesBoard, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../lib/access';
 import { CaseRoleWork, PathologyWork } from './CaseRoleWork';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
@@ -62,6 +63,10 @@ export function CaseDossierView({
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [leadOpen, setLeadOpen] = useState(false);
+  const [newLeadId, setNewLeadId] = useState('');
+  const [reassigning, setReassigning] = useState(false);
+  const [leadError, setLeadError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -101,6 +106,27 @@ export function CaseDossierView({
     } catch (err) {
       setArchiveError(err instanceof Error ? err.message : 'Unable to archive this case.');
       setArchiving(false);
+    }
+  };
+
+  const handleReassignLead = async () => {
+    if (!patientCase || !newLeadId) return;
+    setReassigning(true);
+    setLeadError(null);
+    try {
+      const { patientCase: updated } = await api.reassignCaseLead(patientCase.id, newLeadId);
+      setPatientCase(updated);
+      onCaseUpdated(updated);
+      setLeadOpen(false);
+      pushToast({
+        title: `Lead reassigned for ${updated.mrn}`,
+        description: `${clinicians.find((item) => item.id === newLeadId)?.fullName ?? 'The new lead'} now leads this case.`,
+        organBoard: updated.organBoard,
+      });
+    } catch (err) {
+      setLeadError(err instanceof Error ? err.message : 'Unable to reassign the case lead.');
+    } finally {
+      setReassigning(false);
     }
   };
 
@@ -155,8 +181,12 @@ export function CaseDossierView({
   }
 
   const saveCase = (updated: PatientCase) => { setPatientCase(updated); onCaseUpdated(updated); };
-  const manageCase = !patientCase.archivedAt && managesBoard(clinician, patientCase.organBoard);
-  const canExport = patientCase.consensus && (manageCase || leadsCase(clinician, patientCase) || patientCase.consensus.signedOffById === clinician.id);
+  const coordinates = !patientCase.archivedAt && managesBoard(clinician, patientCase.organBoard);
+  // The master administrator may archive a case or reassign its lead, but never edits clinical content.
+  const manageCase = !patientCase.archivedAt && archivesBoard(clinician, patientCase.organBoard);
+  const adminOversight = clinician.isAccessAdmin && !patientCase.archivedAt && !patientCase.consensus;
+  const leadCandidates = clinicians.filter((item) => isSpecialist(item) && !item.disabledAt && item.boards.includes(patientCase.organBoard) && item.id !== patientCase.leadClinicianId);
+  const canExport = patientCase.consensus && (coordinates || leadsCase(clinician, patientCase) || patientCase.consensus.signedOffById === clinician.id);
   const tabs: { id: DossierTab; label: string; icon: typeof FileText }[] = [
     { id: 'overview', label: 'Clinical Overview', icon: FileText },
     { id: 'dicom', label: 'DICOM Imaging Studio', icon: Scan },
@@ -219,6 +249,19 @@ export function CaseDossierView({
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Export EHR Report</span>
+              </motion.button>
+              <motion.button
+                type="button" hidden={!adminOversight}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  setLeadError(null);
+                  setNewLeadId(leadCandidates[0]?.id ?? '');
+                  setLeadOpen(true);
+                }}
+                className={SECONDARY_BUTTON}
+              >
+                <UserCog className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Reassign Lead</span>
               </motion.button>
               <motion.button
                 type="button" hidden={!manageCase}
@@ -418,7 +461,7 @@ export function CaseDossierView({
 
             <section className="rounded-lg bg-panel border border-hairline p-5 space-y-3">
               <h3 className="font-display text-sm font-semibold text-ink">
-                {clinician.specialty} Quick Actions
+                {clinician.isAccessAdmin && !clinician.accessApproved ? 'Administrator' : clinician.specialty} Quick Actions
               </h3>
               <div className="space-y-2">
                 <button
@@ -469,13 +512,13 @@ export function CaseDossierView({
 
       {activeTab === 'pathology' && <>
         <PathologyPanel patientCase={patientCase} />
-        {clinician.specialty === 'Molecular Pathology' && !patientCase.archivedAt && !patientCase.consensus &&
+        {isSpecialist(clinician) && clinician.specialty === 'Molecular Pathology' && !patientCase.archivedAt && !patientCase.consensus &&
           <PathologyWork patientCase={patientCase} onSaved={saveCase} />}
       </>}
 
       {activeTab === 'discussion' && (
         <CaseChatPanel
-          readOnly={Boolean(patientCase.archivedAt)}
+          readOnly={Boolean(patientCase.archivedAt) || !clinician.accessApproved}
           roomId={`case:${patientCase.id}`}
           caseId={patientCase.id}
           tokenVersion={tokenVersion}
@@ -501,6 +544,41 @@ export function CaseDossierView({
           />
         </div>
       )}
+
+      <SpringModal
+        open={leadOpen}
+        onClose={() => !reassigning && setLeadOpen(false)}
+        labelledBy="reassign-lead-title"
+        maxWidthClass="max-w-md"
+      >
+        <div className="flex items-center justify-between px-6 py-4 border-b border-hairline">
+          <div>
+            <h2 id="reassign-lead-title" className="font-display text-base font-semibold text-ink">Reassign Lead for {patientCase.mrn}</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">The new lead drafts the consensus. The change is audited.</p>
+          </div>
+          <button type="button" onClick={() => setLeadOpen(false)} disabled={reassigning} aria-label="Close reassign lead dialog"
+            className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors">
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+        <form className="p-6 space-y-4" onSubmit={(event) => { event.preventDefault(); void handleReassignLead(); }}>
+          {leadError && <p role="alert" className="p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">{leadError}</p>}
+          {leadCandidates.length === 0 ? (
+            <p className="text-xs leading-relaxed text-ink-muted">No other approved specialist is assigned to the {patientCase.organBoard} board. Approve one in Clinicians first.</p>
+          ) : (
+            <div>
+              <label htmlFor="reassign-lead" className={FORM_LABEL}>New case lead *</label>
+              <select id="reassign-lead" className={FORM_CONTROL} value={newLeadId} onChange={(event) => setNewLeadId(event.target.value)} required>
+                {leadCandidates.map((item) => <option key={item.id} value={item.id}>{item.fullName} · {item.specialty}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2.5">
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => setLeadOpen(false)} disabled={reassigning}>Cancel</button>
+            <button type="submit" className={PRIMARY_BUTTON} disabled={reassigning || !newLeadId}>{reassigning ? 'Saving...' : 'Reassign Lead'}</button>
+          </div>
+        </form>
+      </SpringModal>
 
       <SpringModal
         open={archiveOpen}

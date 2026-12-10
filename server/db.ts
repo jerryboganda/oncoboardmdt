@@ -5,9 +5,11 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import mysql from 'mysql2/promise';
 import { hashPassword } from './auth';
+import { activeBoardNames, allBoardNames, DEFAULT_BOARDS, setBoardRegistry } from '../src/lib/boardRegistry';
 import type {
   AgendaItem,
   AuditLogEntry,
+  BoardRecord,
   CaseMessage,
   Clinician,
   ConsensusPlan,
@@ -117,6 +119,28 @@ class UnifiedDatabase {
 
     await this.createSchema();
     await this.seedIfEmpty();
+    await this.seedBoards();
+    await this.refreshBoards();
+  }
+
+  // Boards are rows, not code. The five original boards are inserted once; after that the administrator owns the list.
+  private async seedBoards(): Promise<void> {
+    const existing = await this.queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM boards');
+    if (existing && Number(existing.cnt) > 0) return;
+    for (const board of DEFAULT_BOARDS) {
+      await this.execute(
+        `INSERT INTO boards (name, description, hue, dicom_preset, staging, sort_order, archived_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [board.name, board.description, board.hue, board.dicomPreset, board.staging, board.sortOrder, null, board.createdAt],
+      );
+    }
+  }
+
+  /** Reloads the shared board registry; call after any change to the boards table. */
+  public async refreshBoards(): Promise<BoardRecord[]> {
+    const rows = await this.query('SELECT * FROM boards ORDER BY sort_order ASC, name ASC');
+    setBoardRegistry(rows.map(mapBoardRow));
+    return rows.map(mapBoardRow);
   }
 
   public async query<T = Record<string, unknown>>(sql: string, params: SqlParams = []): Promise<T[]> {
@@ -303,6 +327,21 @@ class UnifiedDatabase {
         data ${this.engine === 'mysql' ? 'LONGBLOB' : 'BLOB'} NOT NULL
       )`,
       'CREATE INDEX idx_dicom_case ON dicom_files (case_id)',
+      `CREATE TABLE IF NOT EXISTS boards (
+        name VARCHAR(48) PRIMARY KEY,
+        description VARCHAR(255) NOT NULL,
+        hue VARCHAR(16) NOT NULL,
+        dicom_preset VARCHAR(32) NOT NULL,
+        staging VARCHAR(24) NOT NULL,
+        sort_order INTEGER NOT NULL,
+        archived_at VARCHAR(40) NULL,
+        created_at VARCHAR(40) NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS platform_settings (
+        setting_key VARCHAR(64) PRIMARY KEY,
+        setting_value TEXT NOT NULL,
+        updated_at VARCHAR(40) NOT NULL
+      )`,
       'ALTER TABLE clinicians ADD COLUMN access_json TEXT NULL',
       'ALTER TABLE clinicians ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE audit_logs ADD COLUMN clinician_boards_json TEXT NULL',
@@ -1360,9 +1399,11 @@ export function mapClinicianRow(row: Record<string, unknown>): Clinician {
     id: String(row.id),
     accessApproved: access.approved ?? localDemo,
     mustChangePassword: Boolean(row.must_change_password),
+    // `admin` is a master-administrator grant made in the app; `owner` and ACCESS_ADMIN_ID come from the hosting environment.
     isAccessAdmin: row.id === (process.env.ACCESS_ADMIN_ID?.trim() || (localDemo ? 'clin-med-01' : undefined))
-      || (access.owner === true && row.email === process.env.ACCESS_OWNER_EMAIL?.trim().toLowerCase()),
-    boards: access.boards ?? (localDemo ? ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'] : []),
+      || (access.owner === true && row.email === process.env.ACCESS_OWNER_EMAIL?.trim().toLowerCase())
+      || (access.admin === true && !row.deleted_at),
+    boards: access.boards ?? (localDemo ? activeBoardNames() : []),
     fullName: String(row.full_name),
     email: String(row.email),
     specialty: String(row.specialty) as Clinician['specialty'],
@@ -1454,7 +1495,7 @@ export function mapMeetingRow(row: Record<string, unknown>): MdtMeeting {
     scheduledStart: String(row.scheduled_start),
     durationMinutes: Number(row.duration_minutes),
     chairName: String(row.chair_name),
-    participatingBoards: row.organ_board === 'Multi-Organ' ? ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'] : [row.organ_board],
+    participatingBoards: row.organ_board === 'Multi-Organ' ? allBoardNames() : [row.organ_board],
     ...JSON.parse(String(row.assignments_json || '{}')),
     revision: Number(row.revision ?? 0),
     roomStatus: String(row.room_status) as MdtMeeting['roomStatus'],
@@ -1503,6 +1544,19 @@ export function mapDicomRow(row: Record<string, unknown>): DicomFileMeta {
     seriesUid: row.series_uid ? String(row.series_uid) : null,
     seriesLabel: row.series_label ? String(row.series_label) : null,
     uploadedByName: String(row.uploaded_by_name),
+    createdAt: String(row.created_at),
+  };
+}
+
+export function mapBoardRow(row: Record<string, unknown>): BoardRecord {
+  return {
+    name: String(row.name),
+    description: String(row.description),
+    hue: String(row.hue) as BoardRecord['hue'],
+    dicomPreset: String(row.dicom_preset) as BoardRecord['dicomPreset'],
+    staging: String(row.staging) as BoardRecord['staging'],
+    sortOrder: Number(row.sort_order),
+    archivedAt: row.archived_at ? String(row.archived_at) : null,
     createdAt: String(row.created_at),
   };
 }

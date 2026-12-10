@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { Archive, ArchiveRestore, CalendarPlus, Clock, Radio, Users, X } from 'lucide-react';
+import { isActiveBoard } from '../lib/boardRegistry';
+import { getPlatformSettings } from '../lib/platformSettings';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
 import { FORM_CONTROL, FORM_LABEL, isActingChair, isCoordinator, isRadiologist, isSpecialist, managesMeeting, SECONDARY_BUTTON } from '../lib/access';
@@ -43,7 +45,9 @@ export function MeetingsView({
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
-  const [organBoard, setOrganBoard] = useState<OrganBoard | 'Multi-Organ'>(clinician.boards[0] ?? 'Multi-Organ');
+  // Archived boards cannot take new sessions, so they are left out of every picker.
+  const pickBoards = clinician.boards.filter(isActiveBoard);
+  const [organBoard, setOrganBoard] = useState<OrganBoard | 'Multi-Organ'>(pickBoards[0] ?? 'Multi-Organ');
   const [editTarget, setEditTarget] = useState<MdtMeeting | null>(null);
   const [chairId, setChairId] = useState('');
   const [deputyId, setDeputyId] = useState('');
@@ -62,7 +66,7 @@ export function MeetingsView({
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
-  const [durationMinutes, setDurationMinutes] = useState('60');
+  const [durationMinutes, setDurationMinutes] = useState(() => String(getPlatformSettings().defaultMeetingMinutes));
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -321,7 +325,7 @@ export function MeetingsView({
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
-                        hidden={!m.chairId && m.participatingBoards.length === 0} onClick={() => onEnterLiveRoom(m.id)}
+                        hidden={(!m.chairId && m.participatingBoards.length === 0) || !clinician.accessApproved} onClick={() => onEnterLiveRoom(m.id)}
                         className="px-3.5 py-2 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold whitespace-nowrap transition-colors"
                       >
                         Enter Room
@@ -481,8 +485,8 @@ export function MeetingsView({
                 }}
                 className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               >
-                {clinician.boards.length > 1 && <option value="Multi-Organ">Multi-Organ</option>}
-                {clinician.boards.map((board) => <option key={board}>{board}</option>)}
+                {pickBoards.length > 1 && <option value="Multi-Organ">Multi-Organ</option>}
+                {pickBoards.map((board) => <option key={board}>{board}</option>)}
               </select>
             </div>
             <div>
@@ -518,7 +522,7 @@ export function MeetingsView({
 
           {organBoard === 'Multi-Organ' && <fieldset>
             <legend className={FORM_LABEL}>Participating Boards</legend>
-            {clinician.boards.map((board) => <label className={FORM_LABEL} key={board}>
+            {pickBoards.map((board) => <label className={FORM_LABEL} key={board}>
               <input type="checkbox" checked={multiBoards.includes(board)} onChange={(event) => {
                 setMultiBoards(event.target.checked ? [...multiBoards, board] : multiBoards.filter((item) => item !== board));
                 setChairId(''); setDeputyId(''); setSelectedCaseIds([]);
@@ -590,7 +594,7 @@ export function MeetingsView({
             {submitting ? 'Saving...' : editTarget ? 'Save Agenda' : 'Schedule Tumour Board'}
           </motion.button>
           {editTarget && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} onClick={() => {
-            setEditTarget(null); setOrganBoard(clinician.boards[0] ?? 'Multi-Organ'); setChairId(''); setDeputyId(''); setSelectedCaseIds([]);
+            setEditTarget(null); setOrganBoard(pickBoards[0] ?? 'Multi-Organ'); setChairId(''); setDeputyId(''); setSelectedCaseIds([]);
           }}>Cancel Edit</motion.button>}
           </div>
         </form>

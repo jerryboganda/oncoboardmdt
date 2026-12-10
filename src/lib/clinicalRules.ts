@@ -6,6 +6,7 @@ import type {
   OrganBoard,
   PatientCase,
 } from '../types';
+import { usesLungStaging } from './boardRegistry';
 
 export interface RecistSummary {
   baselineSumMm: number;
@@ -122,11 +123,11 @@ const normaliseTnm = (value: string): string => value.trim().toUpperCase().repla
 export const NOT_STAGED = 'Not staged';
 
 /**
- * AJCC 8th edition stage group for lung cancer (Thoracic board only). Other boards have no table here
- * and return "Not staged", so their stage group is typed in rather than guessed.
+ * AJCC 8th edition stage group for lung cancer (boards whose staging profile is "ajcc8-lung", Thoracic by default).
+ * Other boards have no table here and return "Not staged", so their stage group is typed in rather than guessed.
  */
 export function deriveStageGroup(tnmT: string, tnmN: string, tnmM: string, organBoard: OrganBoard): string {
-  if (organBoard !== 'Thoracic') return NOT_STAGED;
+  if (!usesLungStaging(organBoard)) return NOT_STAGED;
   const t = normaliseTnm(tnmT);
   const n = normaliseTnm(tnmN);
   const m = normaliseTnm(tnmM);

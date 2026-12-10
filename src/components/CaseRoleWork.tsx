@@ -120,7 +120,7 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
       <Field name="findings" label={specialtyFields[clinician.specialty][0]} value={own?.findings ?? ''} multiline />
       <Field name="recommendation" label={specialtyFields[clinician.specialty][1]} value={own?.recommendation ?? ''} multiline />
     </WorkForm>}
-    {editable && clinician.specialty === 'Medical Oncology' && <WorkForm key={`treatment-${c.sectionRevisions.treatment}`} title="Performance and Treatment History" submit={(data) => update({
+    {editable && isSpecialist(clinician) && clinician.specialty === 'Medical Oncology' && <WorkForm key={`treatment-${c.sectionRevisions.treatment}`} title="Performance and Treatment History" submit={(data) => update({
       revision: c.sectionRevisions.treatment, ecog: parseEcog(read(data, 'ecog')),
       treatmentHistory: read(data, 'treatments').split('\n').filter(Boolean).map((line) => {
         const [date, modality, regimen, outcome] = line.split('|').map((part) => part.trim());

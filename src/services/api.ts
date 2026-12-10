@@ -41,6 +41,20 @@ export function setSessionExpiredHandler(handler: (() => void) | null): void {
 // Sign-in style calls answer 401 for bad credentials, which is not an expired session.
 const CREDENTIAL_CALLS = /^\/api\/auth\/(login|register|demo-session|password)/;
 
+// Hostinger's LiteSpeed edge rate-limits the proxy address Cloudflare presents, so a
+// burst of parallel reads can come back as an empty 429. Space request starts and retry
+// the edge response; a 429 is answered before the request reaches the application.
+const REQUEST_GAP_MS = 600;
+const RETRY_DELAYS_MS = [1500, 3000, 6000];
+let nextRequestAt = 0;
+
+async function waitForTurn(): Promise<void> {
+  const now = Date.now();
+  const wait = Math.max(0, nextRequestAt - now);
+  nextRequestAt = Math.max(now, nextRequestAt) + REQUEST_GAP_MS;
+  if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+}
+
 async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
   const requestToken = authToken;
   const headers: Record<string, string> = {
@@ -51,7 +65,15 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
     headers.Authorization = `Bearer ${requestToken}`;
   }
 
-  const res = await fetch(url, { ...options, headers });
+  let res: Response;
+  for (let attempt = 0; ; attempt += 1) {
+    await waitForTurn();
+    res = await fetch(url, { ...options, headers });
+    if (res.status !== 429 || attempt >= RETRY_DELAYS_MS.length || options.signal?.aborted) break;
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    if (options.signal?.aborted) break;
+  }
+
   if (res.status === 401 && requestToken && requestToken === authToken && !CREDENTIAL_CALLS.test(url)) {
     authToken = null;
     onSessionExpired?.();

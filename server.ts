@@ -222,15 +222,14 @@ async function loadAccessRoster(): Promise<void> {
         throw new Error('Invalid access roster entry');
       }
       seen.add(id);
-      // A disabled clinician must not stop the whole app from booting.
-      const listed = await db.queryOne('SELECT disabled_at FROM clinicians WHERE id = ?' + db.forUpdate(), [id]);
-      if (!listed) throw new Error('Invalid access roster entry');
-      if (listed.disabled_at != null) {
+      const row = await db.queryOne('SELECT access_json, disabled_at FROM clinicians WHERE id = ?' + db.forUpdate(), [id]);
+      if (!row) throw new Error('Invalid access roster entry');
+      // A disabled or deleted clinician must not stop the whole app from booting.
+      if (row.disabled_at != null) {
         console.warn(`[access] Roster entry ${id} is disabled and was skipped.`);
         continue;
       }
-      const row = await db.queryOne('SELECT access_json FROM clinicians WHERE id = ?', [id]);
-      if (row?.access_json != null) continue;
+      if (row.access_json != null) continue;
       await db.execute('UPDATE clinicians SET specialty = ?, access_json = ? WHERE id = ?', [
         entry.specialty, JSON.stringify({ approved: true, boards, chair: entry.chair }), id,
       ]);
@@ -321,7 +320,7 @@ async function bootstrap(): Promise<void> {
 
   app.get('/api/auth/clinicians', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const rows = await db.query('SELECT * FROM clinicians ORDER BY is_chair DESC, full_name ASC');
+      const rows = await db.query('SELECT * FROM clinicians WHERE deleted_at IS NULL ORDER BY is_chair DESC, full_name ASC');
       const actor = req.clinician!;
       if (req.query.manage === '1') {
         if (!canManageClinicians(actor)) return deny(res);
@@ -623,7 +622,7 @@ async function bootstrap(): Promise<void> {
   async function loadManagedClinician(req: AuthenticatedRequest, res: express.Response, membershipBoard?: OrganBoard) {
     const actor = await clinicianById(req.clinician!.id, true);
     if (!actor || !canManageClinicians(actor)) { deny(res); return null; }
-    const row = await db.queryOne('SELECT * FROM clinicians WHERE id = ?' + db.forUpdate(), [req.params.id]);
+    const row = await db.queryOne('SELECT * FROM clinicians WHERE id = ? AND deleted_at IS NULL' + db.forUpdate(), [req.params.id]);
     if (!row) { deny(res, 404); return null; }
     const target = mapClinicianRow(row);
     const management = clinicianManagement(actor, target);
@@ -728,6 +727,34 @@ async function bootstrap(): Promise<void> {
       }
     });
   }
+
+  app.delete('/api/auth/clinicians/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.clinician!.isAccessAdmin || req.clinician!.id === req.params.id) return deny(res);
+      const deleted = await db.transaction(async () => {
+        const account = await loadManagedClinician(req, res);
+        if (!account) return null;
+        const { actor, target } = account;
+        if (!actor.isAccessAdmin || target.isAccessAdmin || target.email === ACCESS_OWNER_EMAIL) {
+          deny(res);
+          return null;
+        }
+        const now = new Date().toISOString();
+        // Keep historical attribution and free the email for a new account.
+        await db.execute(`UPDATE clinicians SET deleted_at = ?, disabled_at = ?, email = ?, password_hash = ''
+          WHERE id = ?`, [now, now, `deleted:${target.id}`, target.id]);
+        await revokeAllSessions(target.id);
+        await logAudit(actor, 'CLINICIAN_DELETED', 'clinician', target.id, 'Deleted the clinician account.', target.boards);
+        return target;
+      });
+      if (!deleted) return;
+      boardHub.disconnectClinician(deleted.id);
+      clearFailures(`login:${deleted.email.toLowerCase()}`);
+      res.json({ ok: true });
+    } catch (err) {
+      fail(res, err, 'Failed to delete clinician');
+    }
+  });
 
   app.patch('/api/auth/clinicians/:id/access', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {

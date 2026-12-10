@@ -167,6 +167,9 @@ export const api = {
       method: 'POST',
     }),
 
+  deleteClinician: (id: string) =>
+    requestJson<{ ok: true }>(`/api/auth/clinicians/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
   changePassword: (currentPassword: string, newPassword: string) =>
     requestJson<{ ok: boolean }>('/api/auth/password', {
       method: 'POST',

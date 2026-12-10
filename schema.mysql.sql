@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS clinicians (
   disabled_at VARCHAR(40) NULL,
   access_json TEXT NULL,
   must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+  deleted_at VARCHAR(40) NULL,
   created_at VARCHAR(40) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -9,6 +9,35 @@ Updated 2026-12-11, Asia/Karachi. Follow `AGENTS.md` for delivery rules and `DES
 - `npm run dev` starts the complete app against local data. Use `LOCAL_SQLITE_PATH` on an isolated dev instance for fictional data. `npm run build` followed by `npm run start:live` starts a loopback frontend at `http://localhost:3000/app/` that proxies API reads, writes, and WebSockets to production. Writes in this mode affect live records. See [README.md](README.md).
 - Production reported **SQLite** in Audit & Database. Commits `1aa8410` and `78afa02` added and deployed support for `SQLITE_PATH` so the database can live outside Hostinger’s per-deployment release directory. Do not switch engines or storage paths without preserving and checking the existing data. A healthy endpoint alone does not verify that the expected database was reopened.
 
+## Production release runbook
+
+1. Start from the current `origin/main`. Use an isolated worktree if the main checkout contains unrelated edits. Smoke-check the changed flow against isolated local data, then run `npm run build`. Use the repository's no-reply commit identity.
+2. Push only the intended release to `origin/main`. On this workstation, the URL-scoped Git helper below selects the stored `jerryboganda` account regardless of the active GitHub CLI or Windows Git credential account. Before a release from a new checkout or after an authentication change, use `git push --dry-run origin HEAD:main` to check repository access. After the real push, compare `git rev-parse HEAD` with `git ls-remote origin refs/heads/main`.
+3. Open the OncoBoard web app's **Deployments** in hPanel and match the full GitHub commit. Let the automatic deployment finish if it started. If checkout fails or no deployment starts, confirm GitHub exposes the expected SHA, then use **Deployments → Redeploy → Save and redeploy** with the existing settings. If the retry fails, check the GitHub integration for this repository and the exact clone-stage log before changing anything. Leave the previous deployment serving until the expected release completes.
+4. Confirm the expected release is **Completed** and **Current** in hPanel. Check the public `/app/` and `/api/health`, then exercise the changed flow in the signed-in browser. An HTTP 200 or the presence of a new JavaScript bundle confirms serving, while the authenticated browser pass verifies the workflow. Keep those results distinct in the release report.
+5. Before refreshing an authenticated browser, confirm a valid account can sign in again. The clinical app holds its token in memory, so a reload ends the browser session. Verify that the saved account has the right role and is active. For a browser transport error, compare the public URL in Chrome, direct Hostinger origin, and HTTP status from the terminal. Record the browser and failing URL. For HTTP 429, also capture the time, `CF-Ray`, and Hostinger request ID where present.
+
+### Git credential setup for a new clone
+
+Run these commands in Git Bash from the OncoBoard checkout after confirming the `jerryboganda` account is available in GitHub CLI. The configuration lives in the local Git repository and applies to its linked worktrees. The helper uses the credential at runtime and stores only the helper command in Git config.
+
+```bash
+gh auth status --hostname github.com
+credential_key='credential.https://github.com/jerryboganda/oncoboardmdt.git'
+git config --local "${credential_key}.username" jerryboganda
+git config --local --replace-all "${credential_key}.helper" ''
+git config --local --add "${credential_key}.helper" \
+  '!f() { token=$(gh auth token --hostname github.com --user jerryboganda) || return; GH_TOKEN="$token" gh auth git-credential "$@"; }; f'
+git push --dry-run origin HEAD:main
+```
+
+### 11 December 2026 clinician deletion release
+
+- **GitHub push rejected.** At 02:58 PKT, HTTPS Git selected a different cached account and received HTTP 403. The push succeeded with the stored `jerryboganda` GitHub CLI credential scoped to that command. The repository now selects that account for this remote through the local helper above. A plain dry-run push succeeded with the other account still active in GitHub CLI.
+- **Hostinger checkout failed.** The automatic deployment for `0befc62` failed at 02:59 PKT with `ERROR: Failed to clone the repository`, before dependency installation or compilation. GitHub exposed the expected SHA on `main`. A manual redeploy started at 03:01:40 PKT with the same settings and commit. The clone succeeded and Hostinger marked the deployment complete about 26 seconds later. The provider did not expose a more specific cause for the first clone failure.
+- **Live verification hit authentication and transport limits.** Reloading the production app returned Chrome to sign-in. The available saved account was deactivated. The in-app browser also returned `ERR_QUIC_PROTOCOL_ERROR` for the public hostname. Chrome reached public sign-in, and terminal checks confirmed HTTP 200 for the public app, new bundle and health endpoint, HTTP 200 for origin health, and HTTP 401 for an unauthenticated request to the new delete endpoint. The authenticated production walkthrough remains open.
+- **Local verification completed.** The Clinicians icons and delete confirmation rendered at desktop and 390×844 in both themes with no captured browser console errors. A disposable account deleted through the local API disappeared from the directory, lost its active session, failed sign-in and could not be reactivated. Its email could be used for a new account. The self-delete request returned HTTP 403. The local and Hostinger builds passed with the existing Vite configuration and bundle-size warnings.
+
 ## Changes and verification
 
 | Commit | Change | Evidence and limits |

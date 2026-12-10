@@ -1,0 +1,596 @@
+<title>OncoBoard Reading Room</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: a dark reading room. Split hero (statement left, live CT slice right), then a sticky four-room case story, a live vote, and a bento of modules. */
+:root{
+  --bg:#05070B;--bg2:#0A0F1A;--panel:#0E1626;--panel2:#121C30;
+  --line:rgba(148,163,184,.13);--line2:rgba(148,163,184,.26);
+  --ink:#E6EDF5;--muted:#9AA8BC;--dim:#667589;
+  --accent:#38BDF8;--on-accent:#03111B;--glow:rgba(56,189,248,.16);
+  --rose:#FB7185;--amber:#FBBF24;--emerald:#34D399;--violet:#A78BFA;--pink:#F472B6;--sky:#38BDF8;
+  --display:"Plus Jakarta Sans",ui-sans-serif,system-ui,sans-serif;
+  --body:"Public Sans",ui-sans-serif,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){
+  --bg:#F5F7FA;--bg2:#ECF0F5;--panel:#FFFFFF;--panel2:#F7F9FC;
+  --line:rgba(15,23,42,.10);--line2:rgba(15,23,42,.2);
+  --ink:#0B1220;--muted:#475569;--dim:#64748B;
+  --accent:#1D4ED8;--on-accent:#FFFFFF;--glow:rgba(29,78,216,.10);
+  --rose:#DC2626;--amber:#B45309;--emerald:#047857;--violet:#7C3AED;--pink:#DB2777;--sky:#0284C7;color-scheme:light}}
+:root[data-theme="light"]{
+  --bg:#F5F7FA;--bg2:#ECF0F5;--panel:#FFFFFF;--panel2:#F7F9FC;
+  --line:rgba(15,23,42,.10);--line2:rgba(15,23,42,.2);
+  --ink:#0B1220;--muted:#475569;--dim:#64748B;
+  --accent:#1D4ED8;--on-accent:#FFFFFF;--glow:rgba(29,78,216,.10);
+  --rose:#DC2626;--amber:#B45309;--emerald:#047857;--violet:#7C3AED;--pink:#DB2777;--sky:#0284C7;color-scheme:light}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:60;background:var(--bg)}
+a{color:inherit}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;letter-spacing:-.02em}
+p{margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+[data-i]{display:inline-flex;align-items:center;justify-content:center}
+.sw{display:inline-block;width:8px;height:8px;border-radius:2px;flex:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* nav */
+.nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:50;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;align-items:center;gap:28px;height:68px}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--display);font-weight:700;font-size:17px;text-decoration:none}
+.brand-tile{width:32px;height:32px;border-radius:7px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent)}
+.links{display:flex;gap:22px;font-size:14px;color:var(--muted)}
+.links a{text-decoration:none;transition:color .15s}.links a:hover{color:var(--ink)}
+.nav-r{margin-left:auto;display:flex;align-items:center;gap:10px}
+.btn{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 18px;border-radius:8px;font:600 14px var(--body);text-decoration:none;border:1px solid transparent;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .2s}
+.btn-p{background:var(--accent);color:var(--on-accent)}
+.btn-p:hover{background:color-mix(in srgb,var(--accent) 86%,var(--ink))}
+.btn-s{border-color:var(--line2);color:var(--ink);background:transparent}
+.btn-s:hover{background:var(--panel2)}
+.icon-btn{width:42px;height:42px;display:grid;place-items:center;border-radius:8px;border:1px solid var(--line2);background:transparent;color:var(--ink);cursor:pointer}
+.btn svg,.icon-btn svg{width:16px;height:16px}
+.btn .arr{transition:transform .2s}.btn:hover .arr{transform:translateX(3px)}
+@media (max-width:900px){.links,.nav .signin{display:none}}
+
+/* hero */
+.hero{position:relative;padding-block:72px 56px;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:-20% -10% auto auto;width:780px;height:780px;background:radial-gradient(closest-side,var(--glow),transparent);pointer-events:none}
+.hero-grid{display:grid;grid-template-columns:1.02fr 1fr;gap:56px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:10px;padding:6px 12px 6px 8px;border:1px solid var(--line2);border-radius:8px;font-size:13px;color:var(--muted);background:var(--panel)}
+.live{width:8px;height:8px;border-radius:50%;background:var(--emerald);box-shadow:0 0 0 0 var(--emerald);animation:pulse 2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--emerald) 60%,transparent)}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.hero h1{font-size:clamp(44px,6.6vw,86px);line-height:.98;font-weight:800;letter-spacing:-.035em;margin-top:22px}
+.hero h1 .w{display:inline-block;overflow:hidden;vertical-align:top;padding-bottom:.06em}
+.hero h1 .w>span{display:inline-block}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.lede{margin-top:24px;font-size:18px;color:var(--muted);max-width:34em}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
+.facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:36px;font-size:13px;color:var(--dim)}
+.facts span{display:flex;align-items:center;gap:8px}
+
+/* CT frame (always dark: it is the reading room) */
+.ct{position:relative;border-radius:12px;background:#05070B;border:1px solid #1E293B;color:#CBD5E1;overflow:hidden;box-shadow:0 40px 120px -40px rgba(56,189,248,.35)}
+.ct-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#090D16;border-bottom:1px solid #1E293B;font:500 11px var(--mono);color:#94A3B8;flex-wrap:wrap}
+.seg{display:flex;gap:2px;padding:3px;border-radius:7px;background:#0F172A;position:relative}
+.seg button{position:relative;z-index:1;border:0;background:transparent;color:#94A3B8;font:500 11px var(--mono);padding:6px 9px;border-radius:5px;cursor:pointer;transition:color .15s}
+.seg button[aria-pressed="true"]{color:#05070B}
+.seg .hl{position:absolute;top:3px;bottom:3px;border-radius:5px;background:#38BDF8;transition:transform .35s cubic-bezier(.2,.9,.2,1),width .35s cubic-bezier(.2,.9,.2,1)}
+.ct-view{position:relative;aspect-ratio:1/1;max-width:100%;cursor:crosshair}
+.ct-view canvas,.ct-view svg{position:absolute;inset:0;width:100%;height:100%}
+.ct-view canvas{image-rendering:auto}
+.hud{position:absolute;font:500 11px/1.5 var(--mono);color:#94A3B8;pointer-events:none;text-shadow:0 1px 2px #000}
+.hud b{color:#38BDF8;font-weight:500}
+.hud.tl{top:10px;left:12px}.hud.tr{top:10px;right:12px;text-align:right}.hud.bl{bottom:10px;left:12px}.hud.br{bottom:10px;right:12px;text-align:right}
+.sweep{position:absolute;left:0;right:0;height:80px;top:-80px;background:linear-gradient(180deg,transparent,rgba(56,189,248,.10) 85%,rgba(56,189,248,.5));pointer-events:none;mix-blend-mode:screen}
+.ai{border-top:1px solid #1E293B;padding:12px 14px;background:#090D16;font-size:13px}
+.ai-h{display:flex;align-items:center;gap:8px;font:600 12px var(--body);color:#E2E8F0}
+.ai-h svg{width:14px;height:14px;color:#38BDF8}
+.ai-t{margin-top:6px;color:#CBD5E1;min-height:3em;font-size:13px;line-height:1.5}
+.ai-t .caret{display:inline-block;width:7px;height:14px;background:#38BDF8;vertical-align:-2px;margin-left:2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.disc{margin-top:8px;font-size:11px;color:#FBBF24}
+
+/* marquee */
+.marquee{border-block:1px solid var(--line);overflow:hidden;padding-block:18px;background:var(--bg2)}
+.mq-track{display:flex;gap:48px;width:max-content;animation:mq 38s linear infinite}
+.mq-track span{display:flex;align-items:center;gap:10px;font:600 15px var(--display);white-space:nowrap;color:var(--muted)}
+@keyframes mq{to{transform:translateX(-50%)}}
+
+/* statement */
+section{padding-block:110px}
+.eyebrow{font:500 13px var(--mono);color:var(--accent);display:flex;align-items:center;gap:10px}
+.eyebrow::before{content:"";width:22px;height:1px;background:currentColor}
+.statement{font-family:var(--display);font-weight:700;font-size:clamp(28px,4.2vw,54px);line-height:1.12;letter-spacing:-.025em;max-width:22ch;margin-top:22px;text-wrap:balance}
+.statement .sw2{opacity:.28;transition:opacity .2s}
+.pains{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:64px}
+.pains>div{background:var(--panel);padding:28px}
+.pains h3{font-size:18px;margin-top:14px}
+.pains p{color:var(--muted);font-size:15px;margin-top:8px}
+.pains .k{font:500 12px var(--mono);color:var(--rose)}
+
+/* story */
+.story{display:grid;grid-template-columns:1fr 1.1fr;gap:64px;margin-top:48px}
+.steps .step{min-height:68vh;display:flex;flex-direction:column;justify-content:center;opacity:.35;transition:opacity .35s}
+.steps .step.on{opacity:1}
+.step .n{font:500 13px var(--mono);color:var(--accent)}
+.step h3{font-size:clamp(26px,3vw,38px);margin-top:10px;line-height:1.1}
+.step p{color:var(--muted);margin-top:14px;max-width:30em}
+.step ul{margin:18px 0 0;padding:0;list-style:none;display:grid;gap:8px;font-size:14px}
+.step li{display:flex;gap:10px;align-items:flex-start}
+.step li svg{width:16px;height:16px;color:var(--emerald);flex:none;margin-top:3px}
+.stage{position:sticky;top:calc(env(safe-area-inset-top,0px) + 110px);height:min(560px,72vh);align-self:start}
+.screen{position:absolute;inset:0;border-radius:12px;background:var(--panel);border:1px solid var(--line2);padding:22px;opacity:0;transform:translateY(24px) scale(.98);transition:opacity .45s,transform .55s cubic-bezier(.2,.9,.2,1);overflow:hidden;display:flex;flex-direction:column;gap:14px}
+.screen.on{opacity:1;transform:none}
+.scr-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font:600 14px var(--display)}
+.scr-h small{font:500 11px var(--mono);color:var(--dim)}
+.rule{height:2px;border-radius:2px;margin:-22px -22px 4px;background:var(--sky)}
+.field{display:grid;gap:4px}
+.field label{font-size:11px;color:var(--dim)}
+.field div{border:1px solid var(--line2);border-radius:6px;padding:8px 10px;font:500 13px var(--mono);background:var(--panel2)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stage-chip{display:inline-flex;align-items:center;gap:8px;font:600 13px var(--mono);color:var(--emerald)}
+.tbl{width:100%;border-collapse:collapse;font-size:12px}
+.tbl th{text-align:left;font-weight:500;color:var(--dim);padding:7px 6px;border-bottom:1px solid var(--line)}
+.tbl td{padding:8px 6px;border-bottom:1px solid var(--line);font-family:var(--mono)}
+.tag-ok{color:var(--emerald)}.tag-w{color:var(--amber)}.tag-r{color:var(--rose)}
+.presence{display:flex;gap:6px;flex-wrap:wrap}
+.av{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font:600 11px var(--mono);background:var(--panel2);border:1px solid var(--line2);position:relative}
+.av i{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:50%;background:var(--emerald);border:2px solid var(--panel)}
+.mini-ct{flex:1;min-height:120px;border-radius:8px;background:#05070B;border:1px solid #1E293B;position:relative;overflow:hidden}
+.mini-ct canvas{width:100%;height:100%;object-fit:cover;display:block}
+.mini-ct span{position:absolute;left:10px;top:8px;font:500 10px var(--mono);color:#38BDF8}
+.minutes p{font-size:13px;color:var(--muted);padding:8px 0;border-bottom:1px dashed var(--line)}
+.minutes b{color:var(--ink);font-weight:600}
+.btn-pos{background:var(--emerald);color:#03140D}
+@media (max-width:900px){
+  .story{grid-template-columns:1fr;gap:0}
+  .stage{top:calc(env(safe-area-inset-top,0px) + 76px);height:340px;z-index:2}
+  .steps .step{min-height:auto;padding-block:40px;opacity:1}
+  .screen{padding:16px;gap:10px}
+  .rule{margin:-16px -16px 2px}
+}
+
+/* vote */
+.vote{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+.vote h2,.sec-h h2{font-size:clamp(32px,4.4vw,56px);line-height:1.04;font-weight:800}
+.vote .lede{font-size:17px}
+.board{border-radius:12px;border:1px solid var(--line2);background:var(--panel);padding:24px}
+.board-h{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.quorum{display:flex;align-items:center;gap:14px}
+.ring{width:58px;height:58px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:5}
+.ring .tr{stroke:var(--line2)}.ring .fg{stroke:var(--emerald);stroke-linecap:round;stroke-dasharray:157;stroke-dashoffset:157;transition:stroke-dashoffset .6s cubic-bezier(.2,.9,.2,1)}
+.votes{margin-top:18px;display:grid;gap:8px}
+.vrow{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:12px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);font-size:14px;transition:border-color .3s,background .3s}
+.vrow .st{font:500 12px var(--mono);color:var(--dim)}
+.vrow.done{border-color:color-mix(in srgb,var(--emerald) 40%,transparent)}
+.vrow.done .st{color:var(--emerald)}
+.vrow.dis .st{color:var(--amber)}
+.verdict{margin-top:16px;padding:14px 16px;border-radius:8px;border:1px solid color-mix(in srgb,var(--emerald) 45%,transparent);background:color-mix(in srgb,var(--emerald) 9%,transparent);font-size:14px;opacity:0;transform:translateY(10px);transition:opacity .5s,transform .5s}
+.verdict.on{opacity:1;transform:none}
+.verdict b{color:var(--emerald)}
+
+/* bento */
+.sec-h{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap}
+.sec-h p{color:var(--muted);max-width:28em}
+.bento{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-top:48px}
+.card{position:relative;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:26px;overflow:hidden;min-width:0;transition:border-color .2s,transform .3s}
+.card::before{content:"";position:absolute;inset:0;background:radial-gradient(420px circle at var(--mx,50%) var(--my,50%),var(--glow),transparent 45%);opacity:0;transition:opacity .3s;pointer-events:none}
+.card:hover{border-color:var(--line2)}.card:hover::before{opacity:1}
+.card .ic{width:38px;height:38px;border-radius:8px;display:grid;place-items:center;border:1px solid var(--line2);color:var(--accent)}
+.card .ic svg{width:18px;height:18px}
+.card h3{font-size:19px;margin-top:18px}
+.card p{color:var(--muted);font-size:14.5px;margin-top:8px}
+.card .spec{margin-top:16px;font:500 12px var(--mono);color:var(--dim);display:flex;flex-wrap:wrap;gap:6px 14px}
+.c3{grid-column:span 3}.c2{grid-column:span 2}.c4{grid-column:span 4}
+.bars{display:flex;align-items:flex-end;gap:10px;height:120px;margin-top:22px;position:relative}
+.bars div{flex:1;border-radius:3px 3px 0 0;transform-origin:bottom}
+.bars .sla{position:absolute;left:0;right:0;border-top:1px dashed var(--rose)}
+.bars .sla span{position:absolute;right:0;top:-18px;font:500 10px var(--mono);color:var(--rose)}
+.kbd{font:500 11px var(--mono);padding:2px 6px;border-radius:4px;border:1px solid var(--line2);background:var(--panel2)}
+@media (max-width:900px){.bento{grid-template-columns:1fr}.c2,.c3,.c4{grid-column:auto}.hero-grid,.vote{grid-template-columns:1fr}.pains{grid-template-columns:1fr}}
+
+/* AI + security */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:48px}
+.tool{display:flex;gap:16px;padding:20px 0;border-bottom:1px solid var(--line)}
+.tool .n{font:500 12px var(--mono);color:var(--accent);padding-top:4px;min-width:28px}
+.tool h3{font-size:17px}.tool p{color:var(--muted);font-size:14.5px;margin-top:4px}
+.sec-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:48px}
+.sec-grid>div{background:var(--panel);padding:24px}
+.sec-grid .big{font:600 22px var(--mono);color:var(--ink)}
+.sec-grid p{font-size:14px;color:var(--muted);margin-top:8px}
+@media (max-width:900px){.split{grid-template-columns:1fr}.sec-grid{grid-template-columns:1fr 1fr}}
+@media (max-width:520px){.sec-grid{grid-template-columns:1fr}}
+
+/* CTA */
+.cta{position:relative;border-radius:16px;border:1px solid var(--line2);background:var(--panel);padding:clamp(28px,5vw,64px);overflow:hidden;display:grid;grid-template-columns:1.1fr 1fr;gap:40px;align-items:center}
+.cta::after{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,var(--sky),var(--violet),var(--pink),var(--amber),var(--emerald))}
+.cta h2{font-size:clamp(30px,4vw,50px);font-weight:800;line-height:1.05}
+.cta p{color:var(--muted);margin-top:14px}
+form{display:grid;gap:12px}
+form label{font-size:13px;font-weight:500;color:var(--muted);display:grid;gap:6px}
+input,select{height:44px;border-radius:8px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:400 15px var(--body);padding:0 12px;width:100%}
+input:focus,select:focus{outline:none;border-color:var(--accent)}
+.ok{display:none;padding:14px;border-radius:8px;border:1px solid color-mix(in srgb,var(--emerald) 45%,transparent);color:var(--emerald);font-size:14px}
+.note{font-size:12px;color:var(--dim)}
+@media (max-width:900px){.cta{grid-template-columns:1fr}}
+
+footer{border-top:1px solid var(--line);padding-block:48px;color:var(--dim);font-size:14px}
+footer .wrap{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap}
+footer nav{display:flex;gap:20px;flex-wrap:wrap}
+footer a{text-decoration:none}footer a:hover{color:var(--ink)}
+
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}.sweep{display:none}}
+</style>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="brand-tile" data-i="activity"></span>OncoBoard MDT</a>
+    <nav class="links" aria-label="Primary">
+      <a href="#story">Product</a><a href="#vote">Live Board Room</a><a href="#modules">Modules</a><a href="#ai">AI</a><a href="#security">Security</a>
+    </nav>
+    <div class="nav-r">
+      <button class="icon-btn" id="theme" type="button" aria-label="Switch theme"></button>
+      <a class="btn btn-s signin" href="https://mdt.polytronx.com">Sign In</a>
+      <a class="btn btn-p mag" href="#demo">Book a Demo</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+<div class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="chip"><span class="live" aria-hidden="true"></span>Live multidisciplinary tumour boards</span>
+      <h1 id="h1"><span class="w"><span>Every</span></span> <span class="w"><span>specialist.</span></span> <span class="w"><span>One</span></span> <span class="w"><span><em>image.</em></span></span> <span class="w"><span>One</span></span> <span class="w"><span>decision.</span></span></h1>
+      <p class="lede">OncoBoard MDT puts pathology, imaging, genomics and the vote in one live room, so your tumour board reaches a documented consensus before the next case loads.</p>
+      <div class="cta-row">
+        <a class="btn btn-p mag" href="#demo">Book a Demo <span class="arr" data-i="arrow"></span></a>
+        <a class="btn btn-s" href="#story">See How a Case Moves</a>
+      </div>
+      <div class="facts">
+        <span><i class="sw" style="background:var(--sky)"></i>5 organ boards</span>
+        <span><i class="sw" style="background:var(--violet)"></i>6 specialty roles</span>
+        <span><i class="sw" style="background:var(--amber)"></i>RECIST 1.1 built in</span>
+        <span><i class="sw" style="background:var(--emerald)"></i>AI drafts, clinicians decide</span>
+      </div>
+    </div>
+
+    <div class="ct" id="ct">
+      <div class="ct-bar">
+        <span>ONC-2026-4102 · R.K. · CT Chest · Thoracic</span>
+        <div class="seg" role="group" aria-label="Window preset" id="seg">
+          <span class="hl" aria-hidden="true"></span>
+          <button type="button" data-wc="-600" data-ww="1500">Lung</button>
+          <button type="button" data-wc="40" data-ww="400" aria-pressed="true">Soft Tissue</button>
+          <button type="button" data-wc="50" data-ww="350">Mediastinum</button>
+          <button type="button" data-wc="350" data-ww="1800">Bone</button>
+        </div>
+      </div>
+      <div class="ct-view" id="view">
+        <canvas id="cv" width="360" height="360" aria-label="Synthetic axial chest CT slice with a measured right upper lobe lesion" role="img"></canvas>
+        <svg viewBox="0 0 360 360" aria-hidden="true" id="ov"></svg>
+        <div class="sweep" id="sweep" aria-hidden="true"></div>
+        <div class="hud tl">WL <b id="wl">40</b> · WW <b id="ww">400</b></div>
+        <div class="hud tr">Slice 42 / 96<br>5.0 mm</div>
+        <div class="hud bl" id="hu">Move over the slice to read HU</div>
+        <div class="hud br">1.00 mm/px</div>
+      </div>
+      <div class="ai">
+        <div class="ai-h"><span data-i="sparkles"></span>AI Slice Read</div>
+        <p class="ai-t" id="ait"></p>
+        <p class="disc">AI decision support. Verify against the source study before use.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="marquee" aria-label="Organ tumour boards">
+  <div class="mq-track" id="mq">
+    <span><i class="sw" style="background:var(--sky)"></i>Thoracic Oncology</span>
+    <span><i class="sw" style="background:var(--violet)"></i>Neuro Oncology</span>
+    <span><i class="sw" style="background:var(--pink)"></i>Breast Oncology</span>
+    <span><i class="sw" style="background:var(--amber)"></i>GI Oncology</span>
+    <span><i class="sw" style="background:var(--emerald)"></i>Heme Oncology</span>
+    <span><i class="sw" style="background:var(--accent)"></i>Multi-Organ Board</span>
+    <span class="mono" style="font-weight:500">RECIST 1.1 · AJCC TNM · ECOG · NGS Tier I–III · PD-L1 TPS</span>
+  </div>
+</div>
+
+<section>
+  <div class="wrap">
+    <p class="eyebrow">The problem</p>
+    <p class="statement" id="stmt">Cancer care is decided at the tumour board. Most boards still run on slide decks, email threads and minutes written from memory.</p>
+    <div class="pains rv">
+      <div><span class="k">Before the meeting</span><h3>Cases arrive incomplete</h3><p>Pathology, staging and molecular results sit in different systems, so the coordinator chases them by email the night before.</p></div>
+      <div><span class="k">During the meeting</span><h3>The image lives elsewhere</h3><p>Radiology shares a screen from PACS while everyone else waits. Nobody else can scroll, window or measure.</p></div>
+      <div><span class="k">After the meeting</span><h3>The decision is retyped</h3><p>Minutes are written from notes hours later. Who voted for what, and why, is rarely on record.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="story" style="padding-top:0">
+  <div class="wrap">
+    <p class="eyebrow">How a case moves</p>
+    <div class="story">
+      <div class="steps">
+        <div class="step" data-s="0"><span class="n">01 · Intake</span><h3>Register the case in under a minute</h3><p>The coordinator enters the MRN, initials, board and urgency. TNM entries resolve to an AJCC stage group automatically.</p>
+          <ul><li><span data-i="check"></span>De-identified by default: MRN and initials only</li><li><span data-i="check"></span>Routine, Priority and Urgent triage with SLA tracking</li></ul></div>
+        <div class="step" data-s="1"><span class="n">02 · Dossier</span><h3>Everything the board needs, on one page</h3><p>Histology, IHC, NGS variants with tier and actionable therapy, labs, treatment history and trial matches, in a single Patient Dossier.</p>
+          <ul><li><span data-i="check"></span>NGS tiers I-A to III with variant allele frequency</li><li><span data-i="check"></span>Trial eligibility marked Eligible, Screen Required or Ineligible</li></ul></div>
+        <div class="step" data-s="2"><span class="n">03 · Live Board Room</span><h3>One synced image for the whole room</h3><p>The presenter drives the DICOM slice and window. Every connected clinician sees the same frame in real time, with presence and a case timer.</p>
+          <ul><li><span data-i="check"></span>WebSocket sync of slice, window and measurements</li><li><span data-i="check"></span>Calibrated RECIST target and non-target lesions</li></ul></div>
+        <div class="step" data-s="3"><span class="n">04 · Consensus</span><h3>Vote, ratify, export</h3><p>Each specialty casts a vote. Once quorum is met the chair signs off, AI drafts the minutes, and the EHR report is ready to file.</p>
+          <ul><li><span data-i="check"></span>Every vote and sign-off written to the audit log</li><li><span data-i="check"></span>AI-drafted minutes need a human sign-off</li></ul></div>
+      </div>
+      <div class="stage" aria-hidden="true">
+        <div class="screen on" data-s="0">
+          <div class="rule"></div>
+          <div class="scr-h">New Patient Case <small>Thoracic Board</small></div>
+          <div class="g2"><div class="field"><label>MRN</label><div>ONC-2026-4102</div></div><div class="field"><label>Initials · Age</label><div>R.K. · 64</div></div></div>
+          <div class="g2"><div class="field"><label>Urgency</label><div style="color:var(--amber)">Priority</div></div><div class="field"><label>ECOG</label><div>1</div></div></div>
+          <div class="g2"><div class="field"><label>T</label><div>T2b</div></div><div class="field"><label>N · M</label><div>N2 · M0</div></div></div>
+          <div class="field"><label>Resolved stage group</label><div><span class="stage-chip"><span data-i="check" style="width:14px;height:14px;display:inline-flex"></span>AJCC Stage IIIA</span></div></div>
+        </div>
+        <div class="screen" data-s="1">
+          <div class="rule"></div>
+          <div class="scr-h">Patient Dossier <small>ONC-2026-4102</small></div>
+          <p style="font-size:13px;color:var(--muted)">Invasive adenocarcinoma, acinar predominant, grade 2 · RUL core biopsy · TTF-1 positive · <span class="mono" style="color:var(--ink)">PD-L1 65% TPS</span></p>
+          <table class="tbl"><thead><tr><th>Gene</th><th>Variant</th><th>VAF</th><th>Tier</th></tr></thead>
+            <tbody><tr><td>EGFR</td><td>p.Leu858Arg</td><td>31.8%</td><td class="tag-ok">I-A</td></tr><tr><td>TP53</td><td>p.Arg273His</td><td>27.4%</td><td>III</td></tr><tr><td>STK11</td><td>wild type</td><td>–</td><td>–</td></tr></tbody></table>
+          <div class="g2"><div class="field"><label>Actionable therapy</label><div>Osimertinib</div></div><div class="field"><label>Trial matches</label><div><span class="tag-ok">2 eligible</span> · <span class="tag-w">1 screen</span></div></div></div>
+        </div>
+        <div class="screen" data-s="2">
+          <div class="rule"></div>
+          <div class="scr-h">Live Board Room <small class="mono" id="timer">06:42</small></div>
+          <div class="presence"><span class="av">MO<i></i></span><span class="av">SO<i></i></span><span class="av">RO<i></i></span><span class="av">DR<i></i></span><span class="av">MP<i></i></span><span class="av">CO<i></i></span></div>
+          <div class="mini-ct"><canvas id="mini" width="360" height="360"></canvas><span>Synced DICOM · presenter: Diagnostic Radiology</span></div>
+          <div class="field"><label>Target lesion 1 · RUL</label><div>24.5 mm · baseline</div></div>
+        </div>
+        <div class="screen" data-s="3">
+          <div class="rule" style="background:var(--emerald)"></div>
+          <div class="scr-h">AI-Drafted Minutes <small class="tag-ok">Quorum Met · 5 of 5</small></div>
+          <div class="minutes"><p><b>Case.</b> 64-year-old, RUL adenocarcinoma, AJCC T2b N2 M0, Stage IIIA, EGFR p.Leu858Arg.</p><p><b>Recommendation.</b> Concurrent chemoradiation, then osimertinib consolidation. Restage CT at 12 weeks.</p><p><b>Dissent.</b> None recorded.</p></div>
+          <p class="disc" style="color:var(--amber)">AI-drafted. Review and edit before ratifying.</p>
+          <div><span class="btn btn-pos" style="height:38px">Sign Off &amp; Ratify MDT Consensus</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="vote" style="background:var(--bg2);border-block:1px solid var(--line)">
+  <div class="wrap vote">
+    <div>
+      <p class="eyebrow">Live Board Room</p>
+      <h2 style="margin-top:18px">A consensus you can audit, not just remember.</h2>
+      <p class="lede">Each specialty casts its own vote. Quorum is visible to the whole room. When the chair ratifies, the decision, the votes and any dissent are stored with the case.</p>
+      <div class="cta-row"><button class="btn btn-s" type="button" id="replay">Replay the Vote</button></div>
+    </div>
+    <div class="board" id="board">
+      <div class="board-h">
+        <div><div style="font:600 16px var(--display)">ONC-2026-4102 · Thoracic Board</div><div class="mono" style="font-size:12px;color:var(--dim)">AJCC T2b N2 M0 (Stage IIIA) · ECOG 1</div></div>
+        <div class="quorum"><svg class="ring" viewBox="0 0 58 58"><circle class="tr" cx="29" cy="29" r="25"/><circle class="fg" id="ring" cx="29" cy="29" r="25"/></svg><div><div class="mono" style="font-size:20px;font-weight:600" id="qc">0 / 5</div><div style="font-size:12px;color:var(--dim)" id="ql">Quorum pending</div></div></div>
+      </div>
+      <div class="votes" id="votes"></div>
+      <div class="verdict" id="verdict"><b>Consensus Reached.</b> Concurrent chemoradiation, then osimertinib consolidation. Restage CT at 12 weeks.</div>
+    </div>
+  </div>
+</section>
+
+<section id="modules">
+  <div class="wrap">
+    <div class="sec-h"><div><p class="eyebrow">Modules</p><h2 style="margin-top:18px">Built for the hour the board meets.</h2></div><p>Eight connected modules, one record per case. Everything works in Clinical Light for day clinics and Dark Radiology for the reading room.</p></div>
+    <div class="bento">
+      <div class="card c4 rv"><span class="ic" data-i="scan"></span><h3>DICOM Studio</h3><p>Open the study in the browser. Window with clinical presets, scroll slices, place calibrated measurements and save RECIST target and non-target lesions.</p><div class="spec"><span>Lung −600/1500</span><span>Soft tissue 40/400</span><span>Brain 40/80</span><span>Liver 60/160</span><span>Bone 350/1800</span></div></div>
+      <div class="card c2 rv"><span class="ic" data-i="command"></span><h3>Command palette</h3><p>Jump to any case, board or view from the keyboard.</p><div class="spec"><span class="kbd">⌘</span><span class="kbd">K</span><span>then ↑ ↓ ↵</span></div></div>
+      <div class="card c2 rv"><span class="ic" data-i="clipboard"></span><h3>Case Registry</h3><p>Every case by board, urgency and status, from Intake to Consensus Reached.</p></div>
+      <div class="card c2 rv"><span class="ic" data-i="calendar"></span><h3>Board Schedule</h3><p>Plan sessions, queue cases, go live and close the session with one record.</p></div>
+      <div class="card c2 rv"><span class="ic" data-i="database"></span><h3>Audit &amp; Database</h3><p>Row counts, audit trail and deployment checklist for your IT team.</p></div>
+      <div class="card c3 rv"><span class="ic" data-i="chart"></span><h3>Clinical Analytics</h3><p>Turnaround from intake to consensus, by board, against your SLA target.</p>
+        <div class="bars" id="bars" aria-label="Sample turnaround by board in hours"><span class="sla" style="bottom:62%"><span>SLA 72 h</span></span>
+          <div style="height:48%;background:var(--sky)"></div><div style="height:71%;background:var(--violet)"></div><div style="height:39%;background:var(--pink)"></div><div style="height:57%;background:var(--amber)"></div><div style="height:44%;background:var(--emerald)"></div></div>
+        <div class="spec"><span>Sample data</span><span>Thoracic · Neuro · Breast · GI · Heme</span></div></div>
+      <div class="card c3 rv"><span class="ic" data-i="users"></span><h3>Built around six roles</h3><p>Medical, Surgical and Radiation Oncology, Diagnostic Radiology, Molecular Pathology and the MDT Coordinator each see the board through their own work.</p><div class="spec"><span>Chair sign-off</span><span>Specialty votes</span><span>Presence</span><span>Case chat</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="ai" style="padding-top:0">
+  <div class="wrap">
+    <div class="sec-h"><div><p class="eyebrow">AI Decision Support</p><h2 style="margin-top:18px">AI drafts. Clinicians decide.</h2></div><p>Four assistants, each clearly labelled and each ending in a disclaimer. None of them can commit a clinical decision. A clinician always clicks.</p></div>
+    <div class="split">
+      <div>
+        <div class="tool rv"><span class="n">01</span><div><h3>Case synthesis</h3><p>A one-page summary of staging, pathology, molecular findings and open questions before the meeting.</p></div></div>
+        <div class="tool rv"><span class="n">02</span><div><h3>DICOM slice read</h3><p>A structured read of the current slice to support, not replace, the radiologist.</p></div></div>
+      </div>
+      <div>
+        <div class="tool rv"><span class="n">03</span><div><h3>Consensus minutes</h3><p>Minutes drafted from the votes and discussion, ready for the chair to edit and ratify.</p></div></div>
+        <div class="tool rv"><span class="n">04</span><div><h3>Case questions</h3><p>Ask about the case in plain language and get an answer grounded in the dossier.</p></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="security" style="padding-top:0">
+  <div class="wrap">
+    <p class="eyebrow">Security</p>
+    <h2 style="margin-top:18px;font-size:clamp(30px,4vw,48px);font-weight:800">Designed for patient data from the first line.</h2>
+    <div class="sec-grid rv">
+      <div><div class="big">MRN + initials</div><p>Cases are de-identified by design. Full names are never stored or shown.</p></div>
+      <div><div class="big">scrypt</div><p>Passwords are salted and hashed per user, compared in constant time.</p></div>
+      <div><div class="big">12 h</div><p>Sessions expire after twelve hours and can be revoked at sign-out.</p></div>
+      <div><div class="big">Audit log</div><p>Registrations, measurements, votes and sign-offs are recorded with who and when.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="demo" style="padding-top:0">
+  <div class="wrap">
+    <div class="cta">
+      <div><h2>Bring one real board to a 30-minute walkthrough.</h2><p>We set up a sandbox with your organ boards and roles, then run a de-identified sample case from intake to signed consensus with your team.</p></div>
+      <form id="form" novalidate>
+        <label for="f-email">Work email<input id="f-email" type="email" required autocomplete="email" placeholder="name@hospital.org"></label>
+        <label for="f-inst">Institution<input id="f-inst" required placeholder="Cancer centre or hospital"></label>
+        <label for="f-board">Boards you run<select id="f-board"><option>Thoracic</option><option>Neuro</option><option>Breast</option><option>GI</option><option>Heme</option><option>All five</option></select></label>
+        <button class="btn btn-p mag" type="submit">Book a Demo <span class="arr" data-i="arrow"></span></button>
+        <p class="ok" id="ok" role="status">Request recorded for this preview. Nothing was sent.</p>
+        <p class="note">Design preview. The live form will send to your sales inbox.</p>
+      </form>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div><div class="brand" style="color:var(--ink)"><span class="brand-tile" data-i="activity"></span>OncoBoard MDT</div><p style="margin-top:10px">© 2026 OncoBoard MDT. Clinical decision support, not a medical device diagnosis.</p></div>
+    <nav aria-label="Footer"><a href="#story">Product</a><a href="#modules">Modules</a><a href="#security">Security</a><a href="#demo">Book a Demo</a><a href="https://mdt.polytronx.com">Sign In</a></nav>
+  </div>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script>
+const I={
+activity:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',arrow:'<path d="M5 12h14M13 5l7 7-7 7"/>',check:'<path d="M20 6 9 17l-5-5"/>',
+sparkles:'<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M17 5h4"/>',scan:'<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/>',
+command:'<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',clipboard:'<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 12h6M9 16h6"/>',
+calendar:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/>',
+chart:'<path d="M3 3v18h18M7 16v-5M12 16V8M17 16v-8"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'};
+const svg=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
+document.querySelectorAll('[data-i]').forEach(e=>e.innerHTML=svg(e.dataset.i));
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* theme */
+const root=document.documentElement,tb=document.getElementById('theme');
+const isDark=()=>root.dataset.theme?root.dataset.theme==='dark':!matchMedia('(prefers-color-scheme: light)').matches;
+const paintTheme=()=>{tb.innerHTML=svg(isDark()?'sun':'moon');tb.setAttribute('aria-label',isDark()?'Switch to Clinical Light':'Switch to Dark Radiology')};
+try{const t=localStorage.getItem('ob-theme');if(t)root.dataset.theme=t}catch(e){}
+paintTheme();
+tb.onclick=()=>{root.dataset.theme=isDark()?'light':'dark';try{localStorage.setItem('ob-theme',root.dataset.theme)}catch(e){}paintTheme()};
+
+/* synthetic CT: build a Hounsfield field once, then window it live */
+const N=360,hu=new Float32Array(N*N);
+(function build(){
+  let s=7;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+  const vessels=[];for(let i=0;i<70;i++)vessels.push([(rnd()*2-1),(rnd()*2-1),.004+rnd()*.012]);
+  const inE=(x,y,cx,cy,rx,ry)=>((x-cx)/rx)**2+((y-cy)/ry)**2;
+  for(let j=0;j<N;j++)for(let i=0;i<N;i++){
+    const x=i/N*2-1,y=j/N*2-1;let v=-1000;
+    const b=inE(x,y,0,.02,.9,.66);
+    if(b<1){v=b>.8?-95:42;
+      const rib=inE(x,y,0,.02,.78,.56); if(rib>.86&&rib<.95&&Math.sin(Math.atan2(y,x)*11)>.35)v=620;
+      const L=inE(x,y,-.37,-.03,.29,.43),R=inE(x,y,.38,-.03,.27,.41);
+      if(L<1||R<1){v=-860;for(const q of vessels){const d=(x-q[0])**2+(y-q[1])**2;if(d<q[2]*q[2]*4)v=-200+(1-d/(q[2]*q[2]*4))*220}}
+      if(inE(x,y,.07,.12,.21,.19)<1)v=46;
+      if(inE(x,y,-.03,-.2,.07,.07)<1)v=160;
+      if(inE(x,y,0,-.56,.06,.035)<1)v=520;
+      const sp=inE(x,y,0,.5,.11,.1);if(sp<1)v=sp<.45?240:680;
+      if(inE(x,y,0,.29,.045,.04)<1)v=48;
+    }
+    // spiculated RUL lesion, 24.5 mm long axis at 1 mm/px
+    const dx=x+.42,dy=y+.18,r=Math.hypot(dx,dy),a=Math.atan2(dy,dx),R0=.068*(1+.12*Math.sin(a*7)+.06*Math.sin(a*13));
+    if(r<R0)v=34;else if(r<R0*1.6&&Math.abs(Math.sin(a*9))>.93)v=-120;
+    hu[j*N+i]=v+(rnd()-.5)*34;
+  }
+})();
+const cv=document.getElementById('cv'),cx=cv.getContext('2d'),img=cx.createImageData(N,N),mini=document.getElementById('mini');
+const W={wc:40,ww:400};
+function render(){
+  const lo=W.wc-W.ww/2,d=img.data;
+  for(let k=0;k<N*N;k++){let g=(hu[k]-lo)/W.ww;g=g<0?0:g>1?1:g;g=g*255|0;const p=k*4;d[p]=g;d[p+1]=g;d[p+2]=Math.min(255,g+6);d[p+3]=255}
+  cx.putImageData(img,0,0);mini.getContext('2d').drawImage(cv,0,0);
+  document.getElementById('wl').textContent=Math.round(W.wc);document.getElementById('ww').textContent=Math.round(W.ww);
+}
+render();
+
+/* lesion stats + caliper overlay */
+const Lc=[(1-.42)/2*N,(1-.18)/2*N];
+let sum=0,c=0;for(let j=-8;j<=8;j++)for(let i=-8;i<=8;i++){sum+=hu[(Lc[1]+j|0)*N+(Lc[0]+i|0)];c++}
+const meanHU=Math.round(sum/c);
+const ov=document.getElementById('ov');
+const p1=[Lc[0]-11.6,Lc[1]-4],p2=[Lc[0]+11.6,Lc[1]+4];
+ov.innerHTML=`<g stroke="#38BDF8" stroke-width="1.4" fill="none">
+<circle cx="${Lc[0]}" cy="${Lc[1]}" r="22" stroke-dasharray="3 3" opacity=".7" id="roi"/>
+<line id="cal" x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" stroke-dasharray="26" stroke-dashoffset="26"/>
+<path d="M${p1[0]-3} ${p1[1]+5}l6 -10M${p2[0]-3} ${p2[1]+5}l6 -10" id="ticks" opacity="0"/></g>
+<g id="lab" opacity="0"><rect x="${Lc[0]+24}" y="${Lc[1]-34}" width="118" height="20" rx="3" fill="#05070B" stroke="#1E293B"/>
+<text x="${Lc[0]+31}" y="${Lc[1]-20}" fill="#38BDF8" font-family="JetBrains Mono, monospace" font-size="10.5">24.5 mm · ${meanHU} HU</text></g>`;
+
+/* HU at cursor */
+const view=document.getElementById('view'),huEl=document.getElementById('hu');
+view.addEventListener('pointermove',e=>{const r=view.getBoundingClientRect(),i=((e.clientX-r.left)/r.width*N)|0,j=((e.clientY-r.top)/r.height*N)|0;if(i<0||j<0||i>=N||j>=N)return;huEl.innerHTML=`x ${i} · y ${j} · <b>${Math.round(hu[j*N+i])} HU</b>`});
+view.addEventListener('pointerleave',()=>huEl.textContent='Move over the slice to read HU');
+
+/* presets with sliding highlight */
+const seg=document.getElementById('seg'),hl=seg.querySelector('.hl'),btns=[...seg.querySelectorAll('button')];
+function place(b){hl.style.width=b.offsetWidth+'px';hl.style.transform=`translateX(${b.offsetLeft-3}px)`;hl.style.left='3px'}
+btns.forEach(b=>b.onclick=()=>{btns.forEach(x=>x.setAttribute('aria-pressed',x===b));place(b);
+  const t={wc:+b.dataset.wc,ww:+b.dataset.ww};if(window.gsap&&!RM)gsap.to(W,{...t,duration:.7,ease:'power3.out',onUpdate:render});else{Object.assign(W,t);render()}});
+const placeCur=()=>place(btns.find(b=>b.getAttribute('aria-pressed')==='true'));
+requestAnimationFrame(placeCur);addEventListener('resize',placeCur);document.fonts&&document.fonts.ready.then(placeCur);
+
+/* AI typed read */
+const aiText=`Spiculated right upper lobe mass, 24.5 mm long axis, mean ${meanHU} HU. Suggest as RECIST target lesion 1. No pleural effusion on this slice.`;
+const ait=document.getElementById('ait');
+function typeAI(){if(RM){ait.textContent=aiText;return}let k=0;ait.innerHTML='<span class="caret"></span>';const t=setInterval(()=>{k+=2;ait.innerHTML=aiText.slice(0,k)+'<span class="caret"></span>';if(k>=aiText.length){clearInterval(t);ait.textContent=aiText}},22)}
+
+/* marquee: duplicate content for seamless loop */
+const mq=document.getElementById('mq');mq.innerHTML+=mq.innerHTML;[...mq.children].slice(mq.children.length/2).forEach(n=>n.setAttribute('aria-hidden','true'));
+
+/* story steps */
+const steps=[...document.querySelectorAll('.step')],screens=[...document.querySelectorAll('.screen')];
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){const s=e.target.dataset.s;steps.forEach(x=>x.classList.toggle('on',x===e.target));screens.forEach(x=>x.classList.toggle('on',x.dataset.s===s))}}),{rootMargin:'-45% 0px -45% 0px'});
+steps.forEach(s=>io.observe(s));
+let sec=402;setInterval(()=>{sec++;document.getElementById('timer').textContent=String(sec/60|0).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')},1000);
+
+/* vote */
+const V=[['Medical Oncology','Chemoradiation, then osimertinib'],['Radiation Oncology','Chemoradiation, then osimertinib'],['Surgical Oncology','Agree, not resectable at N2'],['Diagnostic Radiology','Agree, restage CT at 12 weeks'],['Molecular Pathology','Agree, EGFR p.Leu858Arg Tier I-A']];
+const votes=document.getElementById('votes'),ring=document.getElementById('ring');
+let vt=[];
+function runVote(){vt.forEach(clearTimeout);vt=[];
+  votes.innerHTML=V.map(v=>`<div class="vrow"><span>${v[0]}</span><span class="st">Pending</span></div>`).join('');
+  ring.style.strokeDashoffset=157;document.getElementById('qc').textContent='0 / 5';document.getElementById('ql').textContent='Quorum pending';document.getElementById('verdict').classList.remove('on');
+  const rows=[...votes.children];
+  rows.forEach((r,i)=>vt.push(setTimeout(()=>{r.classList.add('done');r.querySelector('.st').textContent=V[i][1];const n=i+1;ring.style.strokeDashoffset=157-157*n/5;document.getElementById('qc').textContent=n+' / 5';
+    if(n>=4)document.getElementById('ql').textContent='Quorum Met';if(n===5)vt.push(setTimeout(()=>document.getElementById('verdict').classList.add('on'),400))},RM?0:600+i*650)));
+}
+document.getElementById('replay').onclick=runVote;
+new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){runVote();o.disconnect()}},{threshold:.4}).observe(document.getElementById('board'));
+runVote();vt.forEach(clearTimeout);/* render rows at rest; animation starts on view */
+
+/* card spotlight + magnetic buttons */
+document.querySelectorAll('.card').forEach(c=>c.addEventListener('pointermove',e=>{const r=c.getBoundingClientRect();c.style.setProperty('--mx',e.clientX-r.left+'px');c.style.setProperty('--my',e.clientY-r.top+'px')}));
+if(!RM&&matchMedia('(pointer:fine)').matches)document.querySelectorAll('.mag').forEach(b=>{b.addEventListener('pointermove',e=>{const r=b.getBoundingClientRect();b.style.transform=`translate(${(e.clientX-r.left-r.width/2)*.18}px,${(e.clientY-r.top-r.height/2)*.3}px)`});b.addEventListener('pointerleave',()=>b.style.transform='')});
+
+/* form */
+document.getElementById('form').addEventListener('submit',e=>{e.preventDefault();const f=e.target;if(!f.checkValidity()){f.reportValidity();return}document.getElementById('ok').style.display='block'});
+
+/* GSAP choreography (page stays complete if GSAP is missing) */
+if(window.gsap&&!RM){
+  gsap.registerPlugin(ScrollTrigger);
+  const tl=gsap.timeline({defaults:{ease:'power4.out'}});
+  tl.from('#h1 .w>span',{yPercent:110,duration:1,stagger:.07})
+    .from('.hero .chip,.lede,.cta-row,.facts',{y:18,opacity:0,duration:.8,stagger:.08},'-=.7')
+    .from('#ct',{y:40,opacity:0,rotateX:8,transformPerspective:900,duration:1.1},'-=1')
+    .to('#cal',{strokeDashoffset:0,duration:.8,ease:'power2.inOut'},'-=.2')
+    .to('#ticks,#lab',{opacity:1,duration:.3})
+    .add(typeAI,'-=.1');
+  gsap.to('#sweep',{top:'100%',duration:3.6,ease:'none',repeat:-1,repeatDelay:1.2});
+  gsap.to('#roi',{rotate:360,transformOrigin:'center',duration:24,ease:'none',repeat:-1});
+  // word-by-word statement highlight
+  const st=document.getElementById('stmt');st.innerHTML=st.textContent.split(' ').map(w=>`<span class="sw2">${w}</span>`).join(' ');
+  gsap.to('#stmt .sw2',{opacity:1,stagger:.1,ease:'none',scrollTrigger:{trigger:'#stmt',start:'top 80%',end:'bottom 45%',scrub:true}});
+  ScrollTrigger.batch('.rv',{start:'top 88%',onEnter:b=>gsap.from(b,{y:36,opacity:0,duration:.9,stagger:.08,ease:'power3.out',overwrite:true}),once:true});
+  gsap.from('#bars div',{scaleY:0,duration:1,stagger:.08,ease:'power3.out',scrollTrigger:{trigger:'#bars',start:'top 90%'}});
+  gsap.utils.toArray('.card').forEach(c=>{c.addEventListener('pointermove',e=>{const r=c.getBoundingClientRect();gsap.to(c,{rotateY:(e.clientX-r.left-r.width/2)/r.width*5,rotateX:-(e.clientY-r.top-r.height/2)/r.height*5,transformPerspective:900,duration:.4})});c.addEventListener('pointerleave',()=>gsap.to(c,{rotateX:0,rotateY:0,duration:.5}))});
+}else{typeAI();document.getElementById('cal').style.strokeDashoffset=0;document.getElementById('ticks').style.opacity=1;document.getElementById('lab').style.opacity=1;document.querySelectorAll('#stmt').forEach(s=>s.querySelectorAll('.sw2').forEach(w=>w.style.opacity=1))}
+</script>

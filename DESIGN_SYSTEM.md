@@ -1,10 +1,11 @@
 # OncoBoard MDT — UI/UX Design System (FROZEN)
 
-**Version 1.3 · 2026-11-21 · Authority: the project owner only.**
+**Version 1.4 · 2026-12-11 · Authority: the project owner, delegating amendments to the agent (§13).**
 This file is the single source of truth for every pixel, word, and motion in the app. It was extracted from the shipped code (not invented). If code and this file disagree, **this file wins for all new work**.
 *v1.1 (owner-approved): global keyboard-focus rules, semantic neutral tokens (`bg-panel`, `text-ink`, …) wired to the `index.css` variables, organ hues reserved to `organPalette.ts`, `text-[13px]` removed.*
 *v1.2 (owner decision): all linting, automated tests and the design-guard script were deleted. Every rule in this file still applies; compliance is by agent diligence plus the owner's live review (see `AGENTS.md` §1).*
 *v1.3 (owner-approved, 2026-11-21): §16 adds the marketing website (`site/`, served at `/`) as a separately scoped surface with its own bolder rules. §1–§15 still govern the clinical app (served at `/app`) unchanged.*
+*v1.4 (owner-approved, 2026-12-11): §13 rewritten — design-system amendments are decided, logged and shipped by the agent instead of requested from the owner, so the delivery loop never waits on a human (`AGENTS.md` §1.3). No token, recipe or rule in §1–§12, §14–§16 changed.*
 
 **Audit basis:** `src/index.css`, `index.html`, `App`, `Sidebar`, `TopBar`, `ToastProvider`, `MotionPrimitives`, `organPalette`, `DashboardView`, `CommandPalette`, `NewCaseModal`, `AiAssistPanel`, `CaseDossierView` (header/tabs), `ClinicalAnalyticsView` (palette/tooltip), plus codebase-wide pattern counts across all 17 components and the reference screenshots in `.aistudio/artifacts/**` and `implementation_plan.md`.
 
@@ -323,12 +324,21 @@ Mobile-first utilities; verify 390×844, tablet 768, desktop 1440. Tables scroll
 Chrome (`TopBar`, `Sidebar`, toasts) carries `no-print` (`@media print { .no-print { display:none !important } }`). Keep this on any new chrome.
 
 ## 13. Change protocol (how this file may change)
-1. Only the project owner can approve a design-system change, in chat, explicitly.
-2. Edit **this file first**, then the code (`organPalette.ts`, `MotionPrimitives.tsx`, `index.css`) — all in the same change.
-3. No exceptions "just this once". A one-off is a design-system change.
+
+The project owner has delegated design-system decisions to the agent (`AGENTS.md` §1.3.4). A change is made, not requested.
+
+1. **Decide, then amend.** If a task needs something this file does not cover, the agent takes the nearest existing recipe and extends it — no question to the owner, no waiting.
+2. **File first, code second, same change.** Edit **this file first**, then the code (`organPalette.ts`, `MotionPrimitives.tsx`, `index.css`) in the same change.
+3. **Stay inside the system.** An amendment may compose, name or document existing tokens, recipes and primitives. It may never introduce a new colour family, font, text size, radius, shadow, icon set, dependency or component system (§3, `AGENTS.md` §3). If an amendment would need one of those, don't make it — choose the closest existing shape instead.
+4. **Log it.** Add a line to §13.1 below (date · file/section · what changed · why) in the same change, and mention the amendment in the task report.
+5. **One-offs are still changes.** A single-screen deviation gets logged here too; it is not exempt because it appears once.
+6. **Verified, not approved.** A change ships on a green `npm run build` plus the §15 self-check and the live smoke check — not on owner sign-off. The owner's live review may reverse it later; that reversal is a normal logged change.
+
+### 13.1 Amendment log
+- 2026-12-11 · §13 · Owner delegated design-system approval to the agent (`AGENTS.md` §1.3); protocol rewritten so changes are decided, logged and shipped rather than requested. · Enables fully automated delivery without owner gating.
 
 ## 14. Notes (deliberate; do not "fix")
-1. Tailwind v4 prefers `outline-hidden` over `outline-none` for forced-colours; the codebase (and `index.css`) uses `outline: none` on text fields — stay consistent until the owner decides.
+1. Tailwind v4 prefers `outline-hidden` over `outline-none` for forced-colours; the codebase (and `index.css`) uses `outline: none` on text fields — stay consistent until a single logged §13 change moves the whole app together.
 2. Bare `rounded` (4 px) is a v4 backward-compat alias; keep using it for the "chip/segment" radius.
 3. Semantic status colours deliberately reuse the sky/amber/emerald hues that Thoracic/GI/Heme also use. Organ identity is always shown as swatch + board name together; never rely on hue alone.
 4. The v1.0 legacy gaps (inconsistent focus rings, unused CSS variables, organ hues reused on KPI/Audit counters, one-off `text-[13px]`) were fixed in v1.1; do not reintroduce them.

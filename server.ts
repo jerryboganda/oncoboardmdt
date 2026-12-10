@@ -1250,58 +1250,61 @@ async function bootstrap(): Promise<void> {
           res.status(400).json({ error: 'The file could not be read as DICOM.' });
           return;
         }
-        if (!(await caseExists(caseId))) {
-          res.status(404).json({ error: 'Patient case not found or archived.' });
-          return;
-        }
-
         const filename =
           String(req.query.name ?? '').replace(/[^\w.\- ()]/g, '_').slice(0, 160) || 'slice.dcm';
         const sha256 = crypto.createHash('sha256').update(body).digest('hex');
 
-        // Re-uploading the same file is a no-op, so a retried or repeated upload never doubles the series.
-        const duplicate = await db.queryOne<Record<string, unknown>>(
-          `SELECT ${DICOM_META_COLUMNS} FROM dicom_files WHERE case_id = ? AND sha256 = ?`,
-          [caseId, sha256],
-        );
-        if (duplicate) {
-          res.json({ file: mapDicomRow(duplicate), duplicate: true });
-          return;
-        }
+        const result = await db.transaction(async () => {
+          const current = await loadCase(caseId, true);
+          if (!current || !canReadCase(req.clinician!, current)) return { status: 404 as const };
+          if (current.archivedAt || current.consensus) return { status: 409 as const };
 
-        const used = await db.queryOne<{ total: number }>(
-          'SELECT COALESCE(SUM(size_bytes), 0) AS total FROM dicom_files WHERE case_id = ?',
-          [caseId],
-        );
-        if (Number(used?.total ?? 0) + body.length > DICOM_MAX_CASE_BYTES) {
-          res.status(413).json({ error: 'This case has reached its 256 MB imaging storage limit.' });
-          return;
-        }
+          // The case lock serializes quota checks, duplicate detection, and storage.
+          const duplicate = await db.queryOne<Record<string, unknown>>(
+            `SELECT ${DICOM_META_COLUMNS} FROM dicom_files WHERE case_id = ? AND sha256 = ?`,
+            [caseId, sha256],
+          );
+          if (duplicate) {
+            return { status: 200 as const, file: mapDicomRow(duplicate), duplicate: true };
+          }
 
-        const id = `dcm-${crypto.randomUUID().slice(0, 12)}`;
-        const now = new Date().toISOString();
-        await db.execute(
-          `INSERT INTO dicom_files (
-            id, case_id, filename, size_bytes, sha256, uploaded_by_id, uploaded_by_name, created_at, data,
-            series_uid, series_label
+          const used = await db.queryOne<{ total: number }>(
+            'SELECT COALESCE(SUM(size_bytes), 0) AS total FROM dicom_files WHERE case_id = ?',
+            [caseId],
+          );
+          if (Number(used?.total ?? 0) + body.length > DICOM_MAX_CASE_BYTES) {
+            return { status: 413 as const };
+          }
+
+          const id = `dcm-${crypto.randomUUID().slice(0, 12)}`;
+          const now = new Date().toISOString();
+          await db.execute(
+            `INSERT INTO dicom_files (
+              id, case_id, filename, size_bytes, sha256, uploaded_by_id, uploaded_by_name, created_at, data,
+              series_uid, series_label
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            id, caseId, filename, body.length, sha256, req.clinician!.id, req.clinician!.fullName, now, body,
-            series.uid, series.label,
-          ],
-        );
+            [
+              id, caseId, filename, body.length, sha256, req.clinician!.id, req.clinician!.fullName, now, body,
+              series.uid, series.label,
+            ],
+          );
 
-        // One audit line per upload batch (the client numbers its files), not one per slice.
-        if (!req.query.i || req.query.i === '1') {
-          const batch = Number(req.query.n) > 1 ? `${Number(req.query.n)} DICOM files` : 'a DICOM file';
-          await logAudit(req.clinician!, 'DICOM_UPLOADED', 'patient_case', caseId, `Began storing ${batch} for case ${caseId}.`);
-        }
+          // One audit line per upload batch (the client numbers its files), not one per slice.
+          if (!req.query.i || req.query.i === '1') {
+            const batch = Number(req.query.n) > 1 ? `${Number(req.query.n)} DICOM files` : 'a DICOM file';
+            await logAudit(req.clinician!, 'DICOM_UPLOADED', 'patient_case', caseId, `Began storing ${batch} for case ${caseId}.`);
+          }
 
-        const created = await db.queryOne<Record<string, unknown>>(
-          `SELECT ${DICOM_META_COLUMNS} FROM dicom_files WHERE id = ?`,
-          [id],
-        );
-        res.status(201).json({ file: mapDicomRow(created!) });
+          const created = await db.queryOne<Record<string, unknown>>(
+            `SELECT ${DICOM_META_COLUMNS} FROM dicom_files WHERE id = ?`,
+            [id],
+          );
+          return { status: 201 as const, file: mapDicomRow(created!) };
+        });
+        if (result.status === 404) return deny(res, 404);
+        if (result.status === 409) return res.status(409).json({ error: 'This case is read-only.' });
+        if (result.status === 413) return res.status(413).json({ error: 'This case has reached its 256 MB imaging storage limit.' });
+        return res.status(result.status).json({ file: result.file, ...(result.duplicate && { duplicate: true }) });
       } catch (err) {
         fail(res, err, 'Failed to store DICOM file');
       }
@@ -1311,7 +1314,7 @@ async function bootstrap(): Promise<void> {
   app.get('/api/dicom/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const row = await db.queryOne<Record<string, unknown>>(
-        'SELECT case_id, filename, data FROM dicom_files WHERE id = ?',
+        'SELECT case_id, filename FROM dicom_files WHERE id = ?',
         [req.params.id],
       );
       if (!row) {
@@ -1320,10 +1323,12 @@ async function bootstrap(): Promise<void> {
       }
       const patientCase = await loadCase(String(row.case_id));
       if (!patientCase || !canReadCase(req.clinician!, patientCase)) return deny(res, 404);
+      const contents = await db.queryOne<{ data: Buffer }>('SELECT data FROM dicom_files WHERE id = ?', [req.params.id]);
+      if (!contents) return deny(res, 404);
       await auditDicomView(req.clinician!, String(row.case_id));
       res.setHeader('Content-Type', 'application/dicom');
       res.setHeader('Content-Disposition', `attachment; filename="${String(row.filename).replace(/"/g, '')}"`);
-      res.send(row.data as Buffer);
+      res.send(contents.data);
     } catch (err) {
       fail(res, err, 'Failed to read DICOM file');
     }
@@ -1332,30 +1337,27 @@ async function bootstrap(): Promise<void> {
   // Removes every stored file for the case. Archiving a case never touches its images.
   app.delete('/api/cases/:id/dicom', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const row = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM patient_cases WHERE id = ?',
-        [req.params.id],
-      );
-      if (!row) {
-        res.status(404).json({ error: 'Patient case not found.' });
-        return;
-      }
-      const current = mapCaseRow(row);
-      if (!isRadiologist(req.clinician!) || !req.clinician!.boards.includes(current.organBoard)) return deny(res);
-      if (current.archivedAt || current.consensus) return res.status(409).json({ error: 'This case is read-only.' });
-      const count = await db.queryOne<{ total: number }>(
-        'SELECT COUNT(*) AS total FROM dicom_files WHERE case_id = ?',
-        [current.id],
-      );
-      await db.execute('DELETE FROM dicom_files WHERE case_id = ?', [current.id]);
-      await logAudit(
-        req.clinician!,
-        'DICOM_DELETED',
-        'patient_case',
-        current.id,
-        `Deleted ${Number(count?.total ?? 0)} stored DICOM file(s) from case ${current.mrn}.`,
-      );
-      res.json({ ok: true, deleted: Number(count?.total ?? 0) });
+      const result = await db.transaction(async () => {
+        const current = await loadCase(req.params.id, true);
+        if (!current) return { status: 404 as const };
+        if (!isRadiologist(req.clinician!) || !req.clinician!.boards.includes(current.organBoard)) return { status: 403 as const };
+        if (current.archivedAt || current.consensus) return { status: 409 as const };
+
+        const count = await db.queryOne<{ total: number }>(
+          'SELECT COUNT(*) AS total FROM dicom_files WHERE case_id = ?',
+          [current.id],
+        );
+        const deleted = Number(count?.total ?? 0);
+        if (deleted) {
+          await db.execute('DELETE FROM dicom_files WHERE case_id = ?', [current.id]);
+          await logAudit(req.clinician!, 'DICOM_DELETED', 'patient_case', current.id,
+            `Deleted ${deleted} stored DICOM file(s) from case ${current.mrn}.`);
+        }
+        return { status: 200 as const, deleted };
+      });
+      if (result.status === 409) return res.status(409).json({ error: 'This case is read-only.' });
+      if (result.status !== 200) return deny(res, result.status);
+      res.json({ ok: true, deleted: result.deleted });
     } catch (err) {
       fail(res, err, 'Failed to delete DICOM files');
     }
@@ -2077,7 +2079,7 @@ async function bootstrap(): Promise<void> {
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, ws: process.env.DISABLE_HMR === 'true' ? false : { server } },
       appType: 'spa',
     });
     app.use(express.static(sitePath, { extensions: ['html'] }));

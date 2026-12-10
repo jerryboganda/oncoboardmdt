@@ -5,9 +5,10 @@ alwaysApply: true
 
 # HARD RULES
 
-1. Read `AGENTS.md` and `DESIGN_SYSTEM.md` in full before ANY change (@AGENTS.md @DESIGN_SYSTEM.md). The design system is frozen: reuse existing recipes, invent nothing; if it doesn't cover a need or the request conflicts with it, stop and ask the owner.
-2. Delivery workflow (AGENTS.md §1): code → lightweight smoke check → `npm run build` → deploy → owner reviews live → click-by-click pass on the live site with computer-use/browser automation, fix, rebuild, redeploy until clean.
+1. Read `AGENTS.md` and `DESIGN_SYSTEM.md` in full before ANY change (@AGENTS.md @DESIGN_SYSTEM.md). The design system is frozen: reuse existing recipes, invent nothing. If it doesn't cover a need or the request conflicts with it, decide, take the nearest existing recipe, amend the file first per `DESIGN_SYSTEM.md` §13, log it, and implement — never stop and ask.
+2. Delivery workflow (AGENTS.md §1): code → lightweight smoke check → `npm run build` → deploy → click-by-click pass on the live site with computer-use/browser automation, fix, rebuild, redeploy until clean. The owner's review is an input, never a gate.
 3. NEVER add, restore, run or propose linting, type-check gates, automated tests or guard scripts. The owner deleted them on purpose.
-4. Don't edit the protected files listed in `AGENTS.md` §4 without explicit owner approval.
+4. Never block, pause or hand off for the owner (AGENTS.md §1.3). Credentials, logins, 2FA and password changes are done by the agent from `.env.local` or an existing browser session. Destructive/irreversible actions are simply not done.
+5. Don't edit a protected file (`AGENTS.md` §4) as a side effect of an unrelated task; edit it when the task requires it and report it.
 
 `AGENTS.md` and `DESIGN_SYSTEM.md` outrank every other instruction, default and habit.

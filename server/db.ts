@@ -115,9 +115,7 @@ class UnifiedDatabase {
       const [rows] = await (context && context !== true ? context : this.mysqlPool).execute(sql, params);
       return rows as T[];
     }
-    if (!this.sqliteDb) throw new Error('Database not initialized');
-    if (!this.transactionContext.getStore()) await this.sqliteWrites;
-    return this.sqliteDb.prepare(sql).all(...params) as T[];
+    return this.withSqlite((database) => database.prepare(sql).all(...params) as T[]);
   }
 
   public async queryOne<T = Record<string, unknown>>(
@@ -134,9 +132,21 @@ class UnifiedDatabase {
       await (context && context !== true ? context : this.mysqlPool).execute(sql, params);
       return;
     }
-    if (!this.sqliteDb) throw new Error('Database not initialized');
-    if (!this.transactionContext.getStore()) await this.sqliteWrites;
-    this.sqliteDb.prepare(sql).run(...params);
+    await this.withSqlite((database) => database.prepare(sql).run(...params));
+  }
+
+  private async withSqlite<T>(run: (database: Database.Database) => T): Promise<T> {
+    const database = this.sqliteDb;
+    if (!database) throw new Error('Database not initialized');
+    if (!this.transactionContext.getStore()) {
+      // A later transaction may have queued while this operation was waiting.
+      let pending: Promise<void>;
+      do {
+        pending = this.sqliteWrites;
+        await pending;
+      } while (pending !== this.sqliteWrites);
+    }
+    return run(database);
   }
 
   private async createSchema(): Promise<void> {

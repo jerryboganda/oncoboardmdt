@@ -42,16 +42,17 @@ export function setSessionExpiredHandler(handler: (() => void) | null): void {
 const CREDENTIAL_CALLS = /^\/api\/auth\/(login|register|demo-session|password)/;
 
 async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const requestToken = authToken;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined),
   };
-  if (authToken) {
-    headers.Authorization = `Bearer ${authToken}`;
+  if (requestToken) {
+    headers.Authorization = `Bearer ${requestToken}`;
   }
 
   const res = await fetch(url, { ...options, headers });
-  if (res.status === 401 && authToken && !CREDENTIAL_CALLS.test(url)) {
+  if (res.status === 401 && requestToken && requestToken === authToken && !CREDENTIAL_CALLS.test(url)) {
     authToken = null;
     onSessionExpired?.();
   }

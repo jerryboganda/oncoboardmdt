@@ -11,6 +11,7 @@ import type {
 } from '../types';
 
 export interface BoardSocketCallbacks {
+  onRoomReady?: () => void;
   onChatMessage?: (message: CaseMessage) => void;
   onVotesUpdated?: (payload: { caseId: string; votes: ConsensusVote[] }) => void;
   onPresenterSync?: (sync: PresenterSyncState) => void;
@@ -42,6 +43,7 @@ export function useBoardSocket(
 
     setPresenterSync(null);
     let cancelled = false;
+    let retryDelay = 2500;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const connect = () => {
@@ -70,11 +72,13 @@ export function useBoardSocket(
 
           switch (parsed.type) {
             case 'room:init':
+              retryDelay = 2500;
               if (Array.isArray(parsed.presence)) setPresence(parsed.presence);
               if (parsed.presenterSync) {
                 setPresenterSync(parsed.presenterSync);
                 callbacksRef.current.onPresenterSync?.(parsed.presenterSync);
               }
+              callbacksRef.current.onRoomReady?.();
               break;
             case 'presence:update':
               if (Array.isArray(parsed.presence)) setPresence(parsed.presence);
@@ -119,7 +123,8 @@ export function useBoardSocket(
           window.dispatchEvent(new Event('oncoboard-access-changed'));
           if (event.code === 4401) return;
         }
-        reconnectTimer = setTimeout(connect, 2500);
+        reconnectTimer = setTimeout(connect, retryDelay + Math.random() * 1000);
+        retryDelay = Math.min(retryDelay * 2, 30_000);
       };
 
       ws.onerror = () => {

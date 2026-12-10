@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   Archive,
   ArrowLeft,
@@ -262,12 +262,10 @@ export function CaseDossierView({
       </div>
 
       {/* Tab Content with Smooth View Transition */}
-      <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={activeTab}
-          initial={{ opacity: 0, y: 5 }}
+          initial={activeTab === 'dicom' ? false : { opacity: 0, y: 5 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -3 }}
           transition={VIEW_TRANSITION}
         >
       {activeTab === 'overview' && (
@@ -471,7 +469,6 @@ export function CaseDossierView({
 
       {activeTab === 'ai' && <AiAssistPanel patientCase={patientCase} />}
         </motion.div>
-      </AnimatePresence>
 
       <SpringModal
         open={archiveOpen}

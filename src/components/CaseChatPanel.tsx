@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Lock, Send, Users } from 'lucide-react';
 import { useBoardSocket } from '../hooks/useBoardSocket';
 import { api } from '../services/api';
@@ -20,6 +20,12 @@ const MESSAGE_TAGS: MessageTag[] = [
   'Urgent Handoff',
 ];
 
+function mergeMessages(existing: CaseMessage[], incoming: CaseMessage[]): CaseMessage[] {
+  const byId = new Map(existing.map((message) => [message.id, message]));
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
 function tagColor(tag: MessageTag): string {
   switch (tag) {
     case 'Urgent Handoff':
@@ -35,7 +41,11 @@ function tagColor(tag: MessageTag): string {
   }
 }
 
-export function CaseChatPanel({
+export function CaseChatPanel(props: CaseChatPanelProps) {
+  return <CaseChatThread key={JSON.stringify([props.roomId, props.caseId])} {...props} />;
+}
+
+function CaseChatThread({
   readOnly,
   roomId,
   caseId,
@@ -47,38 +57,60 @@ export function CaseChatPanel({
   const [body, setBody] = useState('');
   const [tag, setTag] = useState<MessageTag>('General');
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const pendingMessages = useRef<CaseMessage[] | null>(null);
+  const session = useRef(tokenVersion);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
+  const syncMessages = useCallback(() => {
+    const incoming: CaseMessage[] = [];
+    pendingMessages.current = incoming;
     api
       .getMessages(roomId)
       .then((res) => {
-        if (active) setMessages(res.messages);
+        if (pendingMessages.current !== incoming) return;
+        setMessages(mergeMessages(res.messages, incoming));
+        setLoadError(null);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load thread.');
+        if (pendingMessages.current === incoming) setLoadError(err instanceof Error ? err.message : 'Unable to load thread.');
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (pendingMessages.current !== incoming) return;
+        pendingMessages.current = null;
+        setLoading(false);
       });
-    return () => {
-      active = false;
-    };
   }, [roomId]);
 
+  useEffect(() => {
+    session.current = tokenVersion;
+    setMessages([]);
+    setBody('');
+    setSending(false);
+    setLoadError(null);
+    setSendError(null);
+    setLoading(true);
+    syncMessages();
+    return () => {
+      session.current = null;
+      pendingMessages.current = null;
+    };
+  }, [syncMessages, tokenVersion]);
+
   const { connected, presence } = useBoardSocket(roomId, tokenVersion, {
+    onRoomReady: syncMessages,
     onChatMessage: (incoming) => {
-      setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
+      pendingMessages.current?.push(incoming);
+      setMessages((previous) => mergeMessages(previous, [incoming]));
     },
   });
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!body.trim()) return;
+    if (readOnly || sending || !body.trim()) return;
     setSending(true);
-    setError(null);
+    setSendError(null);
+    const submitSession = session.current;
     try {
       const { message } = await api.sendMessage({
         roomId,
@@ -86,12 +118,14 @@ export function CaseChatPanel({
         tag,
         body: body.trim(),
       });
-      setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
-      setBody('');
+      if (submitSession !== session.current) return;
+      pendingMessages.current?.push(message);
+      setMessages((previous) => mergeMessages(previous, [message]));
+      setBody((current) => current === body ? '' : current);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send message.');
+      if (submitSession === session.current) setSendError(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
-      setSending(false);
+      if (submitSession === session.current) setSending(false);
     }
   };
 
@@ -123,9 +157,10 @@ export function CaseChatPanel({
 
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {loadError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{loadError}</p>}
         {loading ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">Loading clinical thread...</p>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && !loadError ? (
           <div className="py-10 text-center">
             <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
               No multidisciplinary notes posted in this channel yet.
@@ -164,9 +199,9 @@ export function CaseChatPanel({
 
       {/* Composer */}
       <form hidden={readOnly} onSubmit={handleSubmit} className="p-3 border-t border-hairline space-y-2">
-        {error && (
+        {sendError && (
           <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
-            {error}
+            {sendError}
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2">

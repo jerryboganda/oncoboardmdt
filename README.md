@@ -6,6 +6,8 @@
 
 This contains everything you need to run your app locally.
 
+See [Project memory](PROJECT_MEMORY.md) for deployment history, verification evidence, and open checks.
+
 View your app in AI Studio: https://ai.studio/apps/432a7a30-7451-41e9-b5b7-fc77e493d94e
 
 ## Run the clinical app locally with live Hostinger data

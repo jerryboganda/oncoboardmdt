@@ -1,0 +1,31 @@
+# OncoBoard MDT project memory
+
+Updated 2026-12-11, Asia/Karachi. Follow `AGENTS.md` for delivery rules and `DESIGN_SYSTEM.md` for the interface. Keep credentials, enrollment codes, API tokens, patient records, and DICOM files out of this document and Git.
+
+## Running and deploying
+
+- Production is [mdt.polytronx.com](https://mdt.polytronx.com/app/). The Cloudflare Worker `oncoboard-proxy` forwards the site, `/app/`, `/api`, and `/ws` to Hostinger app `bouncy-midnightblue-goldfish-05.hostingersite.com`. Keep the Worker and its custom domain intact. Other sites on the hosting plan are outside this project.
+- Production deploys from `jerryboganda/oncoboardmdt` on `main` via Hostinger’s GitHub integration. The build command is `npm run build`, and the start command is `npm start`. The build bundles `server.ts` into `server.js`. Check the exact commit and completion status in hPanel, then check HTTP health and the browser separately.
+- `npm run dev` starts the complete app against local data. Use `LOCAL_SQLITE_PATH` on an isolated dev instance for fictional data. `npm run build` followed by `npm run start:live` starts a loopback frontend at `http://localhost:3000/app/` that proxies API reads, writes, and WebSockets to production. Writes in this mode affect live records. See [README.md](README.md).
+- Production reported **SQLite** in Audit & Database. Commits `1aa8410` and `78afa02` added and deployed support for `SQLITE_PATH` so the database can live outside Hostinger’s per-deployment release directory. Do not switch engines or storage paths without preserving and checking the existing data. A healthy endpoint alone does not verify that the expected database was reopened.
+
+## Changes and verification
+
+| Commit | Change | Evidence and limits |
+| --- | --- | --- |
+| `2ac8448` | Added the localhost-to-production launch configuration and docs. Fixed discussion history races and reconnect catch-up, rapid dossier tab switching, stale 401 responses clearing newer sessions, SQLite queue isolation, and fixed-interval WebSocket reconnect bursts. | `npm run build` passed. In two isolated local browser tabs, a fictional discussion message appeared without refresh and remained after reload and reopening. A rapid dossier tab round trip passed. Live sign-in rendered at 390×844 in both themes with no console errors. Hostinger marked the commit completed on December 11 at 01:56 PKT. |
+| `7ed63a3` | Serialized DICOM uploads and quota checks on the case lock, made DICOM deletion and its audit entry atomic, checked case access before reading download bytes, and moved Vite’s development WebSocket onto the app’s HTTP listener. Included the pending project instructions and design previews. | `npm run build` passed. On isolated SQLite, two concurrent synthetic uploads returned 201 and 200 with the same file ID, the download matched byte for byte, and the file returned 404 after deletion. The local DICOM canvas rendered in both themes with no console errors. Hostinger marked the commit completed at 02:13 PKT. Both the public and direct Hostinger app and health routes returned 200 afterward. |
+| `c0f6dcf`, `80b24fb` | Subsequent repository commits added client-side API request spacing and retries for edge 429 responses. The latest implementation uses 1.5 seconds between request starts and retry delays of 4, 10, and 25 seconds. | Confirmed in Git. These mitigations do not establish that the infrastructure limit was removed. Deployment and full clinical behaviour for these commits were not reverified while writing this note. |
+
+## Production access and real-time test history
+
+- The configured owner was enrolled through localhost. Both the signed-in localhost and public production Clinicians rosters showed **Master Administrator** for that account. The administrator was unassigned clinically. Master Administrator access does not by itself provide access to case or meeting discussions.
+- The production API exercise used a temporary Thoracic MDT Coordinator and temporary radiology chair. It created fictional case `QA-SYNC-A62E738F` and meeting `mtg-7e8e531c` through localhost. Message `msg-94b01836` reached an already-open public production WebSocket in **385 ms**. A fresh authenticated production API request returned the same ID and text. The fictional meeting and case were archived and both temporary accounts were deactivated.
+- The API exercise verified persistence and WebSocket delivery. The equivalent test in a public production browser, with a localhost browser submission and an already-open production discussion, remains open. A two-browser-tab test did pass against the isolated local server. Keep those two results distinct.
+
+## Prior 429 incident and open checks
+
+- During the incident, `/api/health` on the direct Hostinger origin returned 200 while the Cloudflare public URL and localhost proxy returned an empty 429 with no `Retry-After`. Browser attempts to reactivate or create a QA account also returned 429. A sample proxied failure was `24096566bf3c3fb21cdc2c61e301f4c1-nme-edge13` at `2026-12-10 20:44:56 UTC`. The Hostinger request ID shows the request passed through its CDN and does not establish which layer imposed the limit. [Hostinger’s 429 guide](https://www.hostinger.com/support/hostinger-cdn-429-too-many-requests-errors/)
+- At the last successful post-deploy HTTP check, both public and origin `/app/` and `/api/health` returned 200. Some Chromium checks independently returned `ERR_QUIC_PROTOCOL_ERROR`. A successful HTTP probe does not establish browser availability or a permanent 429 fix. If the symptom returns, compare the public URL, direct origin, and local proxy and record the UTC time, status, `CF-Ray`, and `x-hcdn-request-id`.
+- To close the production no-refresh check, open the same fictional meeting discussion in both browsers with authorized Thoracic access. Send a unique message through localhost, verify it appears in the already-open production tab without navigation or refresh, and check it again through a fresh production read. Archive the test meeting and case and deactivate temporary accounts afterward.
+- The complete authenticated production sweep, including all role-specific workflows, live DICOM mutations, and AI output, remains unverified. The public demo-request form is a preview and does not send requests.

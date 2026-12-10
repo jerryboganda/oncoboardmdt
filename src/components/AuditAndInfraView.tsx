@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Database, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
+import { SECONDARY_BUTTON } from '../lib/access';
 import type { AuditLogEntry, DbSystemInfo } from '../types';
 import { AnimatedNumber } from './MotionPrimitives';
 
@@ -9,6 +10,7 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
   const [status, setStatus] = useState<(DbSystemInfo & { aiConfigured: boolean }) | null>(null);
   const [loading, setLoading] = useState(true);
   const [auditError, setAuditError] = useState(false);
+  const [auditAttempt, setAuditAttempt] = useState(0);
 
   // Audit trail and system status load independently: one failing must not hide the other.
   useEffect(() => {
@@ -31,7 +33,7 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
     return () => {
       active = false;
     };
-  }, [showSystem]);
+  }, [showSystem, auditAttempt]);
 
   useEffect(() => {
     if (!showSystem) {
@@ -157,20 +159,23 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
               Clinical Audit Trail (Append-Only Event Log)
             </h2>
           </div>
-          <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-            {auditError ? 'Audit log unavailable' : `${logs.length} recent events`}
+          <span role="status" className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+            {loading ? 'Loading…' : auditError ? 'Audit log unavailable' : `${logs.length} recent events`}
           </span>
         </div>
 
         {auditError && (
-          <div className="p-4 border-b border-hairline">
-            <div role="alert" className="p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
-              The clinical audit trail could not be loaded. Check your connection and access, then reload this view.
-            </div>
+          <div className="p-4 border-b border-hairline flex flex-wrap items-center gap-3">
+            <p role="alert" className="p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+              The clinical audit trail could not be loaded.
+            </p>
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => setAuditAttempt((attempt) => attempt + 1)}>
+              Retry Audit Log
+            </button>
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        {!auditError && <div className="overflow-x-auto" aria-busy={loading}>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-hairline text-slate-500 dark:text-slate-400">
@@ -191,7 +196,7 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
                 <tr>
                   <td colSpan={4} className="py-12 px-6 text-center">
                     <p className="text-sm font-medium text-ink">
-                      {auditError ? 'Audit events are unavailable' : 'No audit events recorded'}
+                      No audit events recorded
                     </p>
                   </td>
                 </tr>
@@ -225,7 +230,7 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
               )}
             </tbody>
           </table>
-        </div>
+        </div>}
       </section>
     </div>
   );

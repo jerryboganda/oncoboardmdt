@@ -100,11 +100,12 @@ export function Sidebar({
     { id: 'clinicians', label: 'Clinicians', icon: UserRoundCheck },
     { id: 'audit', label: 'Audit & Database', icon: Database },
   ];
+  const showClinicalBoards = Boolean(clinician?.accessApproved && !clinician.mustChangePassword);
   const allowedNav = navItems.filter((item) => {
     if (!clinician || clinician.mustChangePassword) return false;
     if (item.id === 'audit') return canAudit(clinician);
     if (item.id === 'clinicians') return canManageClinicians(clinician);
-    return clinician.accessApproved;
+    return showClinicalBoards;
   });
 
   const renderSidebarContent = (layoutPrefix: string) => (
@@ -115,7 +116,7 @@ export function Sidebar({
           type="button"
           whileTap={{ scale: 0.98 }}
           onClick={() => {
-            onSelectSection('registry');
+            onSelectSection(allowedNav[0]?.id ?? 'registry');
             onSelectOrganFilter('All');
             onCloseMobile();
           }}
@@ -211,84 +212,88 @@ export function Sidebar({
       </nav>
 
       {/* Organ Subspecialty Boards (Unified 5-Color Palette) */}
-      <div className="px-3 py-3.5 border-t border-hairline flex-1 overflow-y-auto">
-        <p className="px-2.5 pb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-          Organ Tumour Boards
-        </p>
-        <div className="space-y-0.5">
-          <button
-            type="button"
-            aria-pressed={(activeSection === 'registry' || activeSection === 'analytics') && selectedOrganFilter === 'All'}
-            onClick={() => {
-              onSelectOrganFilter('All');
-              if (activeSection !== 'analytics') onSelectSection('registry');
-              onCloseMobile();
-            }}
-            className={`relative w-full flex items-center justify-between px-3 py-2 rounded-md text-sm transition-colors ${
-              (activeSection === 'registry' || activeSection === 'analytics') &&
-              selectedOrganFilter === 'All'
-                ? 'text-ink font-medium'
-                : 'text-ink-muted hover:bg-slate-50 dark:hover:bg-slate-800/50'
-            }`}
-          >
-            {(activeSection === 'registry' || activeSection === 'analytics') &&
-              selectedOrganFilter === 'All' && (
-                <SlidingHighlight
-                  layoutId={`${layoutPrefix}-organ-active`}
-                  className="bg-slate-100 dark:bg-slate-800/90 rounded-md"
-                />
-              )}
-            <span className="relative z-10 flex items-center gap-2.5">
-              <span
-                className="h-2 w-2 rounded-xs bg-blue-700 dark:bg-sky-400 shrink-0"
-                aria-hidden="true"
-              />
-              <span>All Multi-Organ Boards</span>
-            </span>
-            <span className="relative z-10 font-mono text-xs tabular-nums">{cases.length}</span>
-          </button>
-
-          {ORGAN_BOARDS.filter((board) => clinician?.boards.includes(board) || cases.some((item) => item.organBoard === board)).map((board) => {
-            const count = cases.filter((c) => c.organBoard === board).length;
-            const active =
-              (activeSection === 'registry' || activeSection === 'analytics') &&
-              selectedOrganFilter === board;
-            const token = getOrganBoardTheme(board);
-
-            return (
+      <div className="flex-1 overflow-y-auto">
+        {showClinicalBoards && (
+          <div className="px-3 py-3.5 border-t border-hairline">
+            <p className="px-2.5 pb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              Organ Tumour Boards
+            </p>
+            <div className="space-y-0.5">
               <button
-                key={board}
                 type="button"
-                aria-pressed={active}
+                aria-pressed={(activeSection === 'registry' || activeSection === 'analytics') && selectedOrganFilter === 'All'}
                 onClick={() => {
-                  onSelectOrganFilter(board);
+                  onSelectOrganFilter('All');
                   if (activeSection !== 'analytics') onSelectSection('registry');
                   onCloseMobile();
                 }}
                 className={`relative w-full flex items-center justify-between px-3 py-2 rounded-md text-sm transition-colors ${
-                  active
-                    ? `${token.textClass} font-medium`
+                  (activeSection === 'registry' || activeSection === 'analytics') &&
+                  selectedOrganFilter === 'All'
+                    ? 'text-ink font-medium'
                     : 'text-ink-muted hover:bg-slate-50 dark:hover:bg-slate-800/50'
                 }`}
               >
-                {active && (
-                  <SlidingHighlight
-                    layoutId={`${layoutPrefix}-organ-active`}
-                    className={`${token.softBgClass} border ${token.borderClass} rounded-md`}
-                  />
-                )}
+                {(activeSection === 'registry' || activeSection === 'analytics') &&
+                  selectedOrganFilter === 'All' && (
+                    <SlidingHighlight
+                      layoutId={`${layoutPrefix}-organ-active`}
+                      className="bg-slate-100 dark:bg-slate-800/90 rounded-md"
+                    />
+                  )}
                 <span className="relative z-10 flex items-center gap-2.5">
                   <span
-                    className={`h-2 w-2 rounded-xs shrink-0 ${token.swatchClass}`}
+                    className="h-2 w-2 rounded-xs bg-blue-700 dark:bg-sky-400 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>{board} Oncology</span>
+                  <span>All Multi-Organ Boards</span>
                 </span>
-                <span className="relative z-10 font-mono text-xs tabular-nums">{count}</span>
+                <span className="relative z-10 font-mono text-xs tabular-nums">{cases.length}</span>
               </button>
-            );
-          })}
-        </div>
+
+              {ORGAN_BOARDS.filter((board) => clinician?.boards.includes(board) || cases.some((item) => item.organBoard === board)).map((board) => {
+                const count = cases.filter((c) => c.organBoard === board).length;
+                const active =
+                  (activeSection === 'registry' || activeSection === 'analytics') &&
+                  selectedOrganFilter === board;
+                const token = getOrganBoardTheme(board);
+
+                return (
+                  <button
+                    key={board}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      onSelectOrganFilter(board);
+                      if (activeSection !== 'analytics') onSelectSection('registry');
+                      onCloseMobile();
+                    }}
+                    className={`relative w-full flex items-center justify-between px-3 py-2 rounded-md text-sm transition-colors ${
+                      active
+                        ? `${token.textClass} font-medium`
+                        : 'text-ink-muted hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    {active && (
+                      <SlidingHighlight
+                        layoutId={`${layoutPrefix}-organ-active`}
+                        className={`${token.softBgClass} border ${token.borderClass} rounded-md`}
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-2.5">
+                      <span
+                        className={`h-2 w-2 rounded-xs shrink-0 ${token.swatchClass}`}
+                        aria-hidden="true"
+                      />
+                      <span>{board} Oncology</span>
+                    </span>
+                    <span className="relative z-10 font-mono text-xs tabular-nums">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Active Clinician Account Footer */}
@@ -308,10 +313,10 @@ export function Sidebar({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-ink truncate">
-              {clinician ? clinician.fullName : 'Sign In Required'}
+              {clinician ? clinician.fullName : 'Sign In'}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              {clinician ? clinician.specialty : 'Switch or authenticate'}
+              {clinician ? clinician.specialty : 'Open your clinician account'}
             </p>
           </div>
         </motion.button>

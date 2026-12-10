@@ -19,6 +19,7 @@ interface CommandPaletteProps {
   meetings: MdtMeeting[];
   theme: 'light' | 'dark';
   clinician: Clinician | null;
+  demoMode: boolean;
   onExecute: (action: CommandActionPayload) => void;
 }
 
@@ -36,6 +37,7 @@ export function CommandPalette({
   meetings,
   theme,
   clinician,
+  demoMode,
   onExecute,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
@@ -44,16 +46,18 @@ export function CommandPalette({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const keyNavRef = useRef(false);
 
+  const accountMode = demoMode && !clinician?.mustChangePassword ? 'demo' : clinician ? 'account' : 'sign-in';
   const allItems = useMemo(
-    () => buildCommandItems(cases, meetings, theme).filter(({ action }) => {
+    () => buildCommandItems(cases, meetings, theme, accountMode).filter(({ action }) => {
       if (action.type === 'new-case') return clinician && !clinician.mustChangePassword && isCoordinator(clinician);
       if (action.type === 'navigate-section') return clinician && !clinician.mustChangePassword
         && (action.section === 'audit' ? canAudit(clinician)
           : action.section === 'clinicians' ? canManageClinicians(clinician) : clinician.accessApproved);
-      if (action.type === 'filter-board') return clinician?.boards.includes(action.board) || cases.some((item) => item.organBoard === action.board);
+      if (action.type === 'filter-board') return clinician && clinician.accessApproved && !clinician.mustChangePassword
+        && (clinician.boards.includes(action.board) || cases.some((item) => item.organBoard === action.board));
       return true;
     }),
-    [cases, meetings, theme, clinician],
+    [cases, meetings, theme, clinician, accountMode],
   );
 
   const filtered = useMemo(

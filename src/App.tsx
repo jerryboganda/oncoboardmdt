@@ -521,6 +521,7 @@ function OncoBoardShell() {
         meetings={meetings}
         theme={theme}
         clinician={activeClinician}
+        demoMode={authConfig.demoMode}
         onExecute={handleExecuteCommand}
       />
     </div>

@@ -63,6 +63,15 @@ The public app opened in Chrome. Its saved clinical account was deactivated and 
 
 No browser console errors were captured during these isolated workflow checks. Live role-specific verification, actual DICOM upload, external AI generation, vote submission and final sign-off remain open. The walkthrough used fictional data and made no production clinical writes.
 
+## 11 December 2026 signed-in production administration pass
+
+The master administrator’s existing Chrome tab was kept signed in. It was still running an earlier app bundle in memory. A separate fresh load selected the newer bundle; it did not inherit the signed-in session.
+
+- Checked Clinicians and Audit & Database on the live account at 1440 × 900 and 390 × 844 in Clinical Light and Dark Radiology. Exercised the roster board and status filters, opened and cancelled clinician creation, editing and deletion, and navigated through Quick Jump. No production records were changed. The older tab showed the pre-existing off-screen roster actions and missing automatic dialog focus. The current app source already contains the compact roster and dialog focus fixes.
+- The unassigned administrator could see a board shortcut even though clinical workspaces were unavailable. Updated the sidebar and Quick Jump to show actions for the account’s access and to label production account management “My Account”. The logo now opens the first available workspace.
+- The live audit screen remained in a loading state during a phone check. Independent HTTP probes received intermittent public HTTP 429 while the direct origin served the current app. The current audit view now offers **Retry Audit Log** after a request fails, without reloading the session or hiding the independent database status. Verified error and retry against an isolated local administrator and SQLite database.
+- The signed-in master administrator account has no clinical board assignment. This pass could not reach the live registry, patient dossier, analytics, board scheduling, or live clinical rooms under that account. The prior seeded walkthrough remains the evidence for those screens.
+
 ## Production access and real-time test history
 
 - The configured owner was enrolled through localhost. Both the signed-in localhost and public production Clinicians rosters showed **Master Administrator** for that account. The administrator was unassigned clinically. Master Administrator access does not by itself provide access to case or meeting discussions.

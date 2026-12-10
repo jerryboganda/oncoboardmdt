@@ -29,6 +29,7 @@ export function buildCommandItems(
   cases: PatientCase[],
   meetings: MdtMeeting[],
   theme: 'light' | 'dark',
+  accountMode: 'demo' | 'account' | 'sign-in',
 ): CommandPaletteItem[] {
   const items: CommandPaletteItem[] = [];
 
@@ -65,7 +66,7 @@ export function buildCommandItems(
     { id: 'meetings', title: 'Board Schedule', subtitle: 'Schedule & manage multidisciplinary tumour board sessions', keywords: 'schedule calendar meetings agenda' },
     { id: 'live-board', title: 'Live Board Room', subtitle: 'Real-time synchronized DICOM, voting & consensus sign-off', keywords: 'live room conference voting dicom sync' },
     { id: 'clinicians', title: 'Clinicians', subtitle: 'Create clinicians and manage board access', keywords: 'user accounts staff specialties approvals' },
-    { id: 'audit', title: 'Audit & Database', subtitle: 'Append-only clinical audit trail & Hostinger MySQL readiness', keywords: 'audit database mysql sqlite logs governance' },
+    { id: 'audit', title: 'Audit & Database', subtitle: 'View activity history and database status', keywords: 'audit database mysql sqlite logs governance' },
   ];
 
   for (const ws of workspaces) {
@@ -114,8 +115,9 @@ export function buildCommandItems(
     {
       id: 'action-auth',
       category: 'Quick Actions',
-      title: 'Switch Clinician / Specialty Identity',
-      subtitle: 'Assume another MDT specialty role or sign in with credentials',
+      title: accountMode === 'demo' ? 'Switch MDT Specialist' : accountMode === 'account' ? 'My Account' : 'Sign In',
+      subtitle: accountMode === 'demo' ? 'Open the demo clinician profiles'
+        : accountMode === 'account' ? 'Change your password or sign out' : 'Sign in to your clinician account',
       boardColor: 'Multi-Organ',
       keywords: 'clinician user switch profile specialty login auth role'.toLowerCase(),
       action: { type: 'open-auth' },

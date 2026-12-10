@@ -21,6 +21,7 @@ interface CommandPaletteProps {
   meetings: MdtMeeting[];
   theme: 'light' | 'dark';
   clinician: Clinician | null;
+  demoMode: boolean;
   onExecute: (action: CommandActionPayload) => void;
 }
 
@@ -38,6 +39,7 @@ export function CommandPalette({
   meetings,
   theme,
   clinician,
+  demoMode,
   onExecute,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
@@ -47,8 +49,9 @@ export function CommandPalette({
   const keyNavRef = useRef(false);
   const registry = useBoardRegistry();
 
+  const accountMode = demoMode && !clinician?.mustChangePassword ? 'demo' : clinician ? 'account' : 'sign-in';
   const allItems = useMemo(
-    () => buildCommandItems(cases, meetings, theme).filter(({ action }) => {
+    () => buildCommandItems(cases, meetings, theme, accountMode).filter(({ action }) => {
       if (action.type === 'new-case') return clinician && !clinician.mustChangePassword && isCoordinator(clinician);
       if (action.type === 'navigate-section') return clinician && !clinician.mustChangePassword
         && (action.section === 'audit' ? canAudit(clinician)
@@ -56,12 +59,13 @@ export function CommandPalette({
             : action.section === 'admin' ? clinician.isAccessAdmin
               : action.section === 'live-board' ? clinician.accessApproved : clinician.accessApproved || clinician.isAccessAdmin);
       if (action.type === 'filter-board') {
+        if (!clinician || clinician.mustChangePassword || !(clinician.accessApproved || clinician.isAccessAdmin)) return false;
         return action.board === 'All' || cases.some((item) => item.organBoard === action.board)
-          || (isActiveBoard(action.board) && (clinician?.isAccessAdmin || clinician?.boards.includes(action.board)));
+          || (isActiveBoard(action.board) && (clinician.isAccessAdmin || clinician.boards.includes(action.board)));
       }
       return true;
     }),
-    [cases, meetings, theme, clinician, registry],
+    [cases, meetings, theme, clinician, registry, accountMode],
   );
 
   const filtered = useMemo(

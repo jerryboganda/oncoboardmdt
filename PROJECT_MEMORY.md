@@ -46,6 +46,32 @@ git push --dry-run origin HEAD:main
 | `7ed63a3` | Serialized DICOM uploads and quota checks on the case lock, made DICOM deletion and its audit entry atomic, checked case access before reading download bytes, and moved Vite’s development WebSocket onto the app’s HTTP listener. Included the pending project instructions and design previews. | `npm run build` passed. On isolated SQLite, two concurrent synthetic uploads returned 201 and 200 with the same file ID, the download matched byte for byte, and the file returned 404 after deletion. The local DICOM canvas rendered in both themes with no console errors. Hostinger marked the commit completed at 02:13 PKT. Both the public and direct Hostinger app and health routes returned 200 afterward. |
 | `c0f6dcf`, `80b24fb` | Subsequent repository commits added client-side API request spacing and retries for edge 429 responses. The latest implementation uses 1.5 seconds between request starts and retry delays of 4, 10, and 25 seconds. | Confirmed in Git. These mitigations do not establish that the infrastructure limit was removed. Deployment and full clinical behaviour for these commits were not reverified while writing this note. |
 
+## 11 December 2026 clinical usability walkthrough
+
+The public app opened in Chrome. Its saved clinical account was deactivated and the project credential store had no active OncoBoard sign-in. Authenticated checks below used the release source on an isolated SQLite database with the seeded administrator/chair and coordinator. The browser checks covered desktop at 1440 × 900 and phone at 390 × 844, with both clinical themes on the screens changed in this pass.
+
+| Workspace | Walkthrough and observed outcome |
+| --- | --- |
+| Sign-in and navigation | Opened the account dialog and switched between the seeded chair and coordinator. Opened each workspace from the phone drawer. Fixed the overlapping drawer and account dialog so opening the account closes the drawer and focus moves into the dialog. |
+| Case Registry | Searched for a case that did not exist, reset the filters and opened a sample dossier. On a phone the old action cell began around 793 px from the left. The compact table puts diagnosis, urgency, status, role task and action in the visible row. The full desktop columns are still available at wider widths. |
+| Case intake | Used the coordinator’s New Patient Case action on a phone, assigned a lead and registered a fictional case. The compact Top Bar gives the page title room and keeps the create action accessible. The form now uses “Urgency” and says which de-identified identifiers to enter. A new intake with an assigned lead now says “Intake Review Needed”. |
+| Patient Dossier | Opened Clinical Overview, DICOM Imaging Studio, Pathology & Genomics, MDT Discussion and AI Diagnostic Assist. Sent a fictional case discussion message locally and saw it again after reopening the tab. Archived the fictional case, found it under Archived and restored it with the mobile row action. |
+| Clinical Analytics | Changed the date range and organ board, then switched the turnaround and trend views. Opened the analytics workspace on desktop and phone. |
+| Board Schedule and Live Board Room | Opened the schedule and used Enter Room. Opened Summary & NGS and Synced DICOM, exercised zoom in and zoom out, and inspected the vote, sign-off and discussion controls. |
+| Clinicians | Filtered for Pending accounts and opened Edit Access and Delete Clinician. On a phone the old action cell started around 407 px from the left. The compact roster keeps the account status and all four available icons in view. Verified Delete cancellation and Escape in the two themes. |
+| Audit & Database | Reached the audit screen and saw the fictional case registration in the trail. Opened the screen from both desktop navigation and the mobile drawer. |
+
+No browser console errors were captured during these isolated workflow checks. Live role-specific verification, actual DICOM upload, external AI generation, vote submission and final sign-off remain open. The walkthrough used fictional data and made no production clinical writes.
+
+## 11 December 2026 signed-in production administration pass
+
+The master administrator’s existing Chrome tab was kept signed in. It was still running an earlier app bundle in memory. A separate fresh load selected the newer bundle; it did not inherit the signed-in session.
+
+- Checked Clinicians and Audit & Database on the live account at 1440 × 900 and 390 × 844 in Clinical Light and Dark Radiology. Exercised the roster board and status filters, opened and cancelled clinician creation, editing and deletion, and navigated through Quick Jump. No production records were changed. The older tab showed the pre-existing off-screen roster actions and missing automatic dialog focus. The current app source already contains the compact roster and dialog focus fixes.
+- The unassigned administrator could see a board shortcut even though clinical workspaces were unavailable. Updated the sidebar and Quick Jump to show actions for the account’s access and to label production account management “My Account”. The logo now opens the first available workspace.
+- The live audit screen remained in a loading state during a phone check. Independent HTTP probes received intermittent public HTTP 429 while the direct origin served the current app. The current audit view now offers **Retry Audit Log** after a request fails, without reloading the session or hiding the independent database status. Verified error and retry against an isolated local administrator and SQLite database.
+- The signed-in master administrator account has no clinical board assignment. This pass could not reach the live registry, patient dossier, analytics, board scheduling, or live clinical rooms under that account. The prior seeded walkthrough remains the evidence for those screens.
+
 ## Production access and real-time test history
 
 - The configured owner was enrolled through localhost. Both the signed-in localhost and public production Clinicians rosters showed **Master Administrator** for that account. The administrator was unassigned clinically. Master Administrator access does not by itself provide access to case or meeting discussions.

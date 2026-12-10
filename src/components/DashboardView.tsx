@@ -71,7 +71,7 @@ function getRoleWorkflowState(
   switch (clinician.specialty) {
     case 'MDT Coordinator':
       return c.status === 'Intake'
-        ? { label: 'Intake & Lead Needed', pending: true, actionLabel: 'Manage Intake' }
+        ? { label: c.leadClinicianId ? 'Intake Review Needed' : 'Intake & Lead Needed', pending: true, actionLabel: 'Manage Intake' }
         : { label: 'Ready for Board', pending: false, actionLabel: 'Manage Case' };
     case 'Diagnostic Radiology': {
       const isPresenter = meetings.some((m) =>
@@ -510,10 +510,10 @@ export function DashboardView({
               <tr className="border-b border-hairline bg-slate-50/70 dark:bg-slate-900/50 text-xs font-medium text-slate-500 dark:text-slate-400">
                 <th className="py-3 px-2.5 whitespace-nowrap">Patient / MRN</th>
                 <th className="py-3 px-2.5">Diagnosis &amp; Board</th>
-                <th className="py-3 px-2.5 whitespace-nowrap">AJCC Stage</th>
-                <th className="py-3 px-2.5">Key Biomarkers</th>
-                <th className="py-3 px-2.5 whitespace-nowrap">Urgency</th>
-                <th className="py-3 px-2.5 whitespace-nowrap">Status &amp; Role Task</th>
+                <th className="hidden md:table-cell py-3 px-2.5 whitespace-nowrap">AJCC Stage</th>
+                <th className="hidden md:table-cell py-3 px-2.5">Key Biomarkers</th>
+                <th className="hidden md:table-cell py-3 px-2.5 whitespace-nowrap">Urgency</th>
+                <th className="hidden md:table-cell py-3 px-2.5 whitespace-nowrap">Status &amp; Role Task</th>
                 <th className="py-3 px-2.5 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
@@ -525,18 +525,18 @@ export function DashboardView({
                       <div className="h-4 w-24 bg-slate-200 dark:bg-slate-800 rounded" />
                     </td>
                     <td className="py-4 px-3">
-                      <div className="h-4 w-48 bg-slate-200 dark:bg-slate-800 rounded" />
+                      <div className="h-4 w-24 md:w-48 bg-slate-200 dark:bg-slate-800 rounded" />
                     </td>
-                    <td className="py-4 px-3">
+                    <td className="hidden md:table-cell py-4 px-3">
                       <div className="h-4 w-20 bg-slate-200 dark:bg-slate-800 rounded" />
                     </td>
-                    <td className="py-4 px-3">
+                    <td className="hidden md:table-cell py-4 px-3">
                       <div className="h-4 w-28 bg-slate-200 dark:bg-slate-800 rounded" />
                     </td>
-                    <td className="py-4 px-3">
+                    <td className="hidden md:table-cell py-4 px-3">
                       <div className="h-4 w-14 bg-slate-200 dark:bg-slate-800 rounded" />
                     </td>
-                    <td className="py-4 px-3">
+                    <td className="hidden md:table-cell py-4 px-3">
                       <div className="h-4 w-20 bg-slate-200 dark:bg-slate-800 rounded" />
                     </td>
                     <td className="py-4 px-3" />
@@ -555,7 +555,7 @@ export function DashboardView({
                         ? 'Archived cases appear here and can be restored by an MDT Coordinator for that board.'
                         : 'Reset filters or register a new oncology case for multidisciplinary review.'}
                     </p>
-                    <div className="mt-4 flex items-center justify-center gap-3">
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
                       <button
                         type="button"
                         onClick={() => {
@@ -583,6 +583,9 @@ export function DashboardView({
                   const primaryMut = c.genomics.mutations[0];
                   const boardToken = getOrganBoardTheme(c.organBoard);
                   const roleState = getRoleWorkflowState(clinician, c, meetings);
+                  const taskClass = roleState.pending
+                    ? 'text-amber-700 dark:text-amber-400 font-medium'
+                    : 'text-slate-500 dark:text-slate-400';
                   return (
                     <motion.tr
                       key={c.id}
@@ -607,7 +610,7 @@ export function DashboardView({
                       </td>
                       <td className="py-3 px-2 align-top max-w-[185px]">
                         {showArchived ? (
-                          <span className="block text-xs font-medium text-ink line-clamp-1">
+                          <span className="block text-xs font-medium text-ink line-clamp-2 md:line-clamp-1">
                             {c.primaryDiagnosis}
                           </span>
                         ) : (
@@ -615,7 +618,7 @@ export function DashboardView({
                             type="button"
                             onClick={() => onOpenCase(c.id)}
                             aria-label={`Open Dossier ${c.mrn}: ${c.primaryDiagnosis}`}
-                            className="text-left text-xs font-medium text-ink hover:text-blue-700 dark:hover:text-sky-400 transition-colors line-clamp-1"
+                            className="text-left text-xs font-medium text-ink hover:text-blue-700 dark:hover:text-sky-400 transition-colors line-clamp-2 md:line-clamp-1"
                           >
                             {c.primaryDiagnosis}
                           </button>
@@ -624,10 +627,15 @@ export function DashboardView({
                           <span className={`font-medium ${boardToken.textClass}`}>
                             {c.organBoard} Board
                           </span>{' '}
-                          · {c.histology}
+                          <span className="hidden md:inline"> · {c.histology}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-[11px] md:hidden">
+                          <span className={urgencyColor(c.urgency)}>{c.urgency}</span>
+                          <span className={statusColor(c.status)}>{c.status}</span>
+                          <span className={taskClass}>{roleState.label}</span>
                         </div>
                       </td>
-                      <td className="py-3 px-2 align-top max-w-[130px]">
+                      <td className="hidden md:table-cell py-3 px-2 align-top max-w-[130px]">
                         <div className="font-mono text-xs font-semibold tabular-nums text-ink whitespace-nowrap">
                           {c.stageGroup}
                         </div>
@@ -638,7 +646,7 @@ export function DashboardView({
                           {c.tnmT} {c.tnmN} {c.tnmM} · ECOG {c.ecog}
                         </div>
                       </td>
-                      <td className="py-3 px-2 align-top max-w-[135px]">
+                      <td className="hidden md:table-cell py-3 px-2 align-top max-w-[135px]">
                         <div className="font-mono text-xs text-ink truncate">
                           {primaryMut ? `${primaryMut.gene} ${primaryMut.variant}` : 'NGS Pending'}
                         </div>
@@ -646,42 +654,46 @@ export function DashboardView({
                           PD-L1 {c.genomics.pdL1Score} · {c.genomics.msiStatus}
                         </div>
                       </td>
-                      <td className="py-3 px-2.5 align-top whitespace-nowrap">
+                      <td className="hidden md:table-cell py-3 px-2.5 align-top whitespace-nowrap">
                         <span className={`text-xs ${urgencyColor(c.urgency)}`}>{c.urgency}</span>
                       </td>
-                      <td className="py-3 px-2 align-top">
+                      <td className="hidden md:table-cell py-3 px-2 align-top">
                         <span className={`block text-xs whitespace-nowrap ${statusColor(c.status)}`}>{c.status}</span>
-                        <span className={`block text-[11px] mt-0.5 ${roleState.pending ? 'text-amber-700 dark:text-amber-400 font-medium' : 'text-slate-500 dark:text-slate-400'}`}>
+                        <span className={`block text-[11px] mt-0.5 ${taskClass}`}>
                           {roleState.label}
                         </span>
                       </td>
                       <td className="py-3 px-2.5 align-top text-right whitespace-nowrap">
-                        {showArchived ? (
-                          <motion.button
-                            type="button"
-                            whileTap={{ scale: 0.96 }}
-                            disabled={restoringId === c.id}
-                            hidden={!clinician || !archivesBoard(clinician, c.organBoard)} onClick={() => handleRestore(c)}
-                            aria-label={`${restoringId === c.id ? 'Restoring' : 'Restore Case'} ${c.mrn}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap disabled:opacity-50"
-                          >
-                            <ArchiveRestore className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                            <span>{restoringId === c.id ? 'Restoring...' : 'Restore Case'}</span>
-                          </motion.button>
-                        ) : null}
+                        <div className="flex flex-col items-end gap-1 md:flex-row md:justify-end">
+                          {showArchived && clinician && archivesBoard(clinician, c.organBoard) && (
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.96 }}
+                              disabled={restoringId === c.id}
+                              onClick={() => handleRestore(c)}
+                              title="Restore Case"
+                              aria-label={`${restoringId === c.id ? 'Restoring' : 'Restore Case'} ${c.mrn}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap disabled:opacity-50"
+                            >
+                              <ArchiveRestore className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                              <span className="hidden md:inline">{restoringId === c.id ? 'Restoring...' : 'Restore Case'}</span>
+                            </motion.button>
+                          )}
                           <motion.button
                             type="button"
                             whileTap={{ scale: 0.96 }}
                             onClick={() => onOpenCase(c.id)}
+                            title={roleState.actionLabel}
                             aria-label={`${roleState.actionLabel} ${c.mrn}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap"
                           >
-                            <span>{roleState.actionLabel}</span>
+                            <span className="hidden md:inline">{roleState.actionLabel}</span>
                             <ChevronRight
                               className="h-3.5 w-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform duration-150"
                               aria-hidden="true"
                             />
                           </motion.button>
+                        </div>
                       </td>
                     </motion.tr>
                   );

@@ -61,6 +61,19 @@ function WorkForm({ title, children, submit }: { title: string; children: ReactN
 
 const read = (data: FormData, key: string) => String(data.get(key) ?? '').trim();
 
+// Blank or text must never become 0 (a real ECOG / TMB value), so these throw into the form's alert instead.
+const parseEcog = (value: string) => {
+  if (!/^[0-4]$/.test(value)) throw new Error('ECOG performance status must be a whole number from 0 to 4.');
+  return Number(value);
+};
+const parseTmb = (value: string) => {
+  const parsed = Number(value);
+  if (value === '' || !Number.isFinite(parsed) || parsed < 0) {
+    throw new Error('Tumour mutational burden must be a number of zero or more (mutations per Mb).');
+  }
+  return parsed;
+};
+
 export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }: Props) {
   const own = c.contributions[clinician.specialty];
   const draft = c.consensusDraft;
@@ -108,7 +121,7 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
       <Field name="recommendation" label={specialtyFields[clinician.specialty][1]} value={own?.recommendation ?? ''} multiline />
     </WorkForm>}
     {editable && clinician.specialty === 'Medical Oncology' && <WorkForm key={`treatment-${c.sectionRevisions.treatment}`} title="Performance and Treatment History" submit={(data) => update({
-      revision: c.sectionRevisions.treatment, ecog: Number(read(data, 'ecog')),
+      revision: c.sectionRevisions.treatment, ecog: parseEcog(read(data, 'ecog')),
       treatmentHistory: read(data, 'treatments').split('\n').filter(Boolean).map((line) => {
         const [date, modality, regimen, outcome] = line.split('|').map((part) => part.trim());
         if (!date || !modality || !regimen || !outcome) throw new Error('Enter a date, modality, regimen and outcome for each treatment.');
@@ -163,7 +176,7 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
   </div>;
 }
 
-type ResultField = { name: string; label: string; options?: string[]; number?: boolean };
+type ResultField = { name: string; label: string; options?: string[]; number?: boolean; optional?: boolean };
 
 function ResultRows({ name, label, fields, records }: { name: string; label: string; fields: ResultField[]; records: object[] }) {
   const [rows, setRows] = useState(() => records.map((record, index) => ({ id: index, record: record as Record<string, string | number> })));
@@ -177,10 +190,11 @@ function ResultRows({ name, label, fields, records }: { name: string; label: str
           const key = `${name}-${id}-${field.name}`;
           return <div key={field.name}>
             <label htmlFor={key} className={FORM_LABEL}>{field.label}</label>
-            {field.options ? <select id={key} name={key} className={FORM_CONTROL} defaultValue={record[field.name] ?? field.options[0]}>
+            {field.options ? <select id={key} name={key} className={FORM_CONTROL} defaultValue={record[field.name] ?? ''} required={!field.optional}>
+              <option value="">Select</option>
               {field.options.map((value) => <option key={value}>{value}</option>)}
             </select> : <input id={key} name={key} className={FORM_CONTROL} defaultValue={record[field.name] ?? ''}
-              type={field.number ? 'number' : 'text'} step={field.number ? 'any' : undefined} required />}
+              type={field.number ? 'number' : 'text'} step={field.number ? 'any' : undefined} required={!field.optional} />}
           </div>;
         })}
       </div>
@@ -194,11 +208,11 @@ function ResultRows({ name, label, fields, records }: { name: string; label: str
 }
 
 const ihcFields: ResultField[] = [
-  { name: 'marker', label: 'Marker' }, { name: 'result', label: 'Result' }, { name: 'interpretation', label: 'Interpretation' },
+  { name: 'marker', label: 'Marker' }, { name: 'result', label: 'Result' }, { name: 'interpretation', label: 'Interpretation', optional: true },
 ];
 const variantFields: ResultField[] = [
   { name: 'gene', label: 'Gene' }, { name: 'variant', label: 'Variant' }, { name: 'vafPercent', label: 'VAF (%)', number: true },
-  { name: 'tier', label: 'Tier', options: ['Tier I-A', 'Tier I-B', 'Tier II-C', 'Tier III'] }, { name: 'actionableTherapy', label: 'Actionable Therapy' },
+  { name: 'tier', label: 'Tier', options: ['Tier I-A', 'Tier I-B', 'Tier II-C', 'Tier III'] }, { name: 'actionableTherapy', label: 'Actionable Therapy', optional: true },
 ];
 const trialFields: ResultField[] = [
   { name: 'nctId', label: 'NCT ID' }, { name: 'title', label: 'Trial Title' }, { name: 'phase', label: 'Phase' },
@@ -217,7 +231,7 @@ export function PathologyWork({ patientCase: c, onSaved }: Pick<Props, 'patientC
     const { patientCase } = await api.updateCase(c.id, {
       revision: c.sectionRevisions.lab,
       pathology: { ...c.pathology, ...Object.fromEntries(pathologyFields.map(([key]) => [key, read(data, key)])), ihcMarkers: readRows('ihc', ihcFields) },
-      genomics: { ...c.genomics, assayName: read(data, 'assay'), tmbMutPerMb: Number(read(data, 'tmb')),
+      genomics: { ...c.genomics, assayName: read(data, 'assay'), tmbMutPerMb: parseTmb(read(data, 'tmb')),
         msiStatus: read(data, 'msi') as PatientCase['genomics']['msiStatus'], pdL1Score: read(data, 'pdl1'),
         mutations: readRows('variants', variantFields), trialMatches: readRows('trials', trialFields) },
     });

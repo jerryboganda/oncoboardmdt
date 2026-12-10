@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { Plus, X } from 'lucide-react';
+import { Copy, Plus, X } from 'lucide-react';
 import { FORM_CONTROL, FORM_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../lib/access';
 import { api } from '../services/api';
 import type { Clinician, ManagedClinician, OrganBoard, SpecialtyRole } from '../types';
@@ -36,6 +36,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
   const [edit, setEdit] = useState<{ target: ManagedClinician | null; form: Editor } | null>(null);
   const [password, setPassword] = useState<{ email: string; value: string } | null>(null);
   const [removal, setRemoval] = useState<{ target: ManagedClinician; board: OrganBoard } | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: 'reset' | 'deactivate'; target: ManagedClinician } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -102,6 +103,33 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
     setEdit(null); setPassword(null); setRemoval(null); setMessage('');
   };
 
+  const confirmAction = () => {
+    if (!confirm) return;
+    const { kind, target } = confirm;
+    setConfirm(null);
+    void run(async () => {
+      if (kind === 'reset') {
+        const { temporaryPassword } = await api.resetClinicianPassword(target.id);
+        setPassword({ email: target.email, value: temporaryPassword });
+        pushToast({ title: 'Temporary password issued' });
+      } else {
+        await api.deactivateClinician(target.id);
+        pushToast({ title: 'Clinician deactivated' });
+      }
+    });
+  };
+
+  const copyPassword = async () => {
+    if (!password) return;
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(password.value);
+      pushToast({ title: 'Password copied', description: 'The temporary password is on your clipboard.' });
+    } catch {
+      pushToast({ title: 'Copy not available', description: 'Select the password shown and copy it manually.', variant: 'warning' });
+    }
+  };
+
   const modalTitle = edit ? edit.target ? 'Edit Clinician Access' : 'Create Clinician'
     : removal ? 'Remove Board Access' : 'Temporary Password';
 
@@ -161,16 +189,15 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
                           }}>Remove Board Access</motion.button>}
                         {item.management === 'full' && item.id !== actor.id && <>
                           <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
-                            aria-label={`Reset password for ${item.fullName}`} onClick={() => void run(async () => {
-                              const { temporaryPassword } = await api.resetClinicianPassword(item.id);
-                              setPassword({ email: item.email, value: temporaryPassword });
-                              pushToast({ title: 'Temporary password issued' });
-                            })}>Reset Password</motion.button>
+                            aria-label={`Reset password for ${item.fullName}`} onClick={() => setConfirm({ kind: 'reset', target: item })}>Reset Password</motion.button>
                           <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
-                            aria-label={`${item.disabledAt ? 'Reactivate' : 'Deactivate'} ${item.fullName}`} onClick={() => void run(async () => {
-                              await (item.disabledAt ? api.reactivateClinician(item.id) : api.deactivateClinician(item.id));
-                              pushToast({ title: item.disabledAt ? 'Clinician reactivated' : 'Clinician deactivated' });
-                            })}>{item.disabledAt ? 'Reactivate' : 'Deactivate'}</motion.button>
+                            aria-label={`${item.disabledAt ? 'Reactivate' : 'Deactivate'} ${item.fullName}`} onClick={() => {
+                              if (!item.disabledAt) { setConfirm({ kind: 'deactivate', target: item }); return; }
+                              void run(async () => {
+                                await api.reactivateClinician(item.id);
+                                pushToast({ title: 'Clinician reactivated' });
+                              });
+                            }}>{item.disabledAt ? 'Reactivate' : 'Deactivate'}</motion.button>
                         </>}
                         {item.management === 'none' && <span className="text-ink-muted">View only</span>}
                       </div>
@@ -183,7 +210,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
         {!loading && !visible.length && <p className="py-12 px-6 text-center text-sm font-medium text-ink">No clinicians match these filters.</p>}
       </section>
 
-      <SpringModal open={Boolean(edit || password || removal)} onClose={close} labelledBy="clinician-editor-title" maxWidthClass="max-w-2xl">
+      <SpringModal open={Boolean(edit || password || removal)} onClose={close} labelledBy="clinician-editor-title" maxWidthClass="max-w-2xl" dismissible={!password}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-hairline">
           <h2 id="clinician-editor-title" className="font-display text-base font-semibold">{modalTitle}</h2>
           <motion.button type="button" whileTap={{ scale: 0.96 }} className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
@@ -231,7 +258,12 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
           <p className="text-sm text-ink">{password.email}</p>
           <p className="text-xs text-ink-muted">Share this password securely. The clinician must replace it before using the app. This password is shown once.</p>
           <p className="font-mono text-sm text-ink select-all break-all" aria-label="Temporary password">{password.value}</p>
-          <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={close}>Done</motion.button>
+          <div className="flex items-center gap-2.5">
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} onClick={() => void copyPassword()}>
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />Copy Password
+            </motion.button>
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={close}>Done</motion.button>
+          </div>
         </div>}
         {removal && <form className="p-6 space-y-4" onSubmit={(event) => {
           event.preventDefault();
@@ -250,6 +282,31 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
           </div>
           <motion.button type="submit" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy}>{busy ? 'Removing...' : 'Remove Access'}</motion.button>
         </form>}
+      </SpringModal>
+
+      <SpringModal open={confirm !== null} onClose={() => { if (!busy) setConfirm(null); }} labelledBy="clinician-confirm-title" maxWidthClass="max-w-md">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-hairline">
+          <h2 id="clinician-confirm-title" className="font-display text-base font-semibold text-ink">
+            {confirm?.kind === 'reset' ? 'Reset Password' : 'Deactivate Clinician'}
+          </h2>
+          <button type="button" onClick={() => setConfirm(null)} aria-label="Close confirmation dialog"
+            className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors">
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="p-6 space-y-4">
+          <p className="text-xs leading-relaxed text-ink-muted">
+            {confirm?.kind === 'reset'
+              ? `A temporary password will replace the current password for ${confirm.target.fullName}. It is shown once.`
+              : `${confirm?.target.fullName} will not be able to sign in until the account is reactivated.`}
+          </p>
+          <div className="flex items-center justify-end gap-2.5">
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => setConfirm(null)}>Cancel</button>
+            <button type="button" className={PRIMARY_BUTTON} onClick={confirmAction}>
+              {confirm?.kind === 'reset' ? 'Reset Password' : 'Deactivate'}
+            </button>
+          </div>
+        </div>
       </SpringModal>
     </div>
   );

@@ -1,11 +1,13 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import dicomParser from 'dicom-parser';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
+  burnPasswordCheck,
   clearFailures,
   createSession,
   hashPassword,
@@ -57,6 +59,9 @@ import type {
   PatientCase,
   SpecialtyRole,
 } from './src/types';
+
+// `node server.js` is the production entry. If the host forgot NODE_ENV, never fall into the dev/demo defaults.
+if (path.basename(process.argv[1] ?? '') === 'server.js') process.env.NODE_ENV ||= 'production';
 
 const VALID_BOARDS = new Set<OrganBoard>(['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme']);
 const VALID_URGENCIES = new Set<CaseUrgency>(['Routine', 'Priority', 'Urgent']);
@@ -113,10 +118,17 @@ function fail(res: express.Response, err: unknown, fallback: string): void {
   res.status(500).json({ error: process.env.NODE_ENV === 'production' ? fallback : detail });
 }
 
-// Writes against a missing or archived case would otherwise create orphan rows.
-async function caseExists(id: string): Promise<boolean> {
-  return Boolean(await db.queryOne('SELECT id FROM patient_cases WHERE id = ? AND archived_at IS NULL AND consensus_json IS NULL', [id]));
+function isDuplicateKey(err: unknown): boolean {
+  const code = String((err as { code?: unknown })?.code ?? '');
+  return code === 'ER_DUP_ENTRY' || code.startsWith('SQLITE_CONSTRAINT');
 }
+
+// Writes against a missing or archived case would otherwise create orphan rows.
+async function caseExists(id: string, lock = false): Promise<boolean> {
+  return Boolean(await db.queryOne('SELECT id FROM patient_cases WHERE id = ? AND archived_at IS NULL AND consensus_json IS NULL' + (lock ? db.forUpdate() : ''), [id]));
+}
+
+const VALID_LESION_TYPES = new Set(['Target (RECIST)', 'Non-Target', 'New Lesion', 'ROI Note']);
 
 function mapBoardToPreset(board: OrganBoard): DicomPresetKey {
   switch (board) {
@@ -160,7 +172,7 @@ async function logAudit(
       id, actor_id, actor_name, actor_specialty, action, resource_type, resource_id, detail, created_at, clinician_boards_json
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      `aud-${crypto.randomUUID().slice(0, 8)}`,
+      `aud-${crypto.randomUUID().slice(0, 16)}`,
       actor.id,
       actor.fullName,
       actor.specialty,
@@ -205,11 +217,18 @@ async function loadAccessRoster(): Promise<void> {
     for (const entry of roster) {
       const boards = boardList(entry?.boards);
       const id = entry?.id;
-      if (typeof id !== 'string' || seen.has(id) || !boards?.length || !VALID_ROLES.has(entry.specialty)
-        || typeof entry.chair !== 'boolean' || (entry.chair && entry.specialty === 'MDT Coordinator') || !await clinicianById(id, true)) {
+      if (typeof id !== 'string' || id.length > 64 || seen.has(id) || !boards?.length || !VALID_ROLES.has(entry.specialty)
+        || typeof entry.chair !== 'boolean' || (entry.chair && entry.specialty === 'MDT Coordinator')) {
         throw new Error('Invalid access roster entry');
       }
       seen.add(id);
+      // A disabled clinician must not stop the whole app from booting.
+      const listed = await db.queryOne('SELECT disabled_at FROM clinicians WHERE id = ?' + db.forUpdate(), [id]);
+      if (!listed) throw new Error('Invalid access roster entry');
+      if (listed.disabled_at != null) {
+        console.warn(`[access] Roster entry ${id} is disabled and was skipped.`);
+        continue;
+      }
       const row = await db.queryOne('SELECT access_json FROM clinicians WHERE id = ?', [id]);
       if (row?.access_json != null) continue;
       await db.execute('UPDATE clinicians SET specialty = ?, access_json = ? WHERE id = ?', [
@@ -243,7 +262,8 @@ async function bootstrap(): Promise<void> {
     next();
   });
   // Only the DICOM snapshot route needs a large body; everything else is capped at 1 MB.
-  app.use('/api/ai/dicom-assist', express.json({ limit: '10mb' }));
+  // Sign-in is checked first so an anonymous caller cannot make the server buffer 10 MB.
+  app.use('/api/ai/dicom-assist', requireAuth, express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   app.use('/api', async (req: AuthenticatedRequest, res, next) => {
@@ -333,6 +353,11 @@ async function bootstrap(): Promise<void> {
         res.status(400).json({ error: 'Email and password are required.' });
         return;
       }
+      // Registration caps these, so a longer value cannot be a real account; it must not become a lockout key.
+      if (email.length > 190 || password.length > 200) {
+        res.status(401).json({ error: 'Invalid clinician email or password.' });
+        return;
+      }
       if (!DEMO_MODE && password === SEED_DEMO_PASSWORD) {
         res.status(401).json({ error: 'The shared demo password is disabled on this server. Ask your administrator to reset your account.' });
         return;
@@ -348,8 +373,16 @@ async function bootstrap(): Promise<void> {
         'SELECT * FROM clinicians WHERE LOWER(email) = ?',
         [email],
       );
-      if (!row || !verifyPassword(password, String(row.password_hash))) {
+      // MySQL collations can match one account from differently spelled emails, so the account id is locked too.
+      const idLockKey = row ? `login-id:${String(row.id)}` : null;
+      if (idLockKey && isLocked(idLockKey)) {
+        res.status(429).json({ error: 'Too many failed sign-in attempts. Try again in 15 minutes.' });
+        return;
+      }
+      const passwordOk = row ? verifyPassword(password, String(row.password_hash)) : (burnPasswordCheck(password), false);
+      if (!row || !passwordOk) {
         recordFailure(lockKey);
+        if (idLockKey) recordFailure(idLockKey);
         res.status(401).json({ error: 'Invalid clinician email or password.' });
         return;
       }
@@ -368,6 +401,7 @@ async function bootstrap(): Promise<void> {
       });
       if (!signedIn) return res.status(401).json({ error: 'Account credentials changed. Sign in again.' });
       clearFailures(lockKey);
+      if (idLockKey) clearFailures(idLockKey);
       res.json(signedIn);
     } catch (err) {
       fail(res, err, 'Login failed');
@@ -455,33 +489,36 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
-      const id = `clin-${crypto.randomUUID().slice(0, 8)}`;
+      const id = `clin-${crypto.randomUUID().slice(0, 16)}`;
       const now = new Date().toISOString();
-      await db.execute(
-        `INSERT INTO clinicians (id, full_name, email, password_hash, specialty, title, institution, is_chair, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          fullName,
-          email,
-          hashPassword(password),
-          specialty,
-          title,
-          'Regional Comprehensive Cancer Center',
-          0,
-          now,
-        ],
-      );
-
-      const createdRow = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM clinicians WHERE id = ?',
-        [id],
-      );
-      const clinician = mapClinicianRow(createdRow!);
-      const session = await createSession(clinician);
-      await logAudit(clinician, 'CLINICIAN_REGISTERED', 'clinician', clinician.id, `Registered ${clinician.specialty} account.`);
+      const { clinician, session } = await db.transaction(async () => {
+        await db.execute(
+          `INSERT INTO clinicians (id, full_name, email, password_hash, specialty, title, institution, is_chair, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            fullName,
+            email,
+            hashPassword(password),
+            specialty,
+            title,
+            'Regional Comprehensive Cancer Center',
+            0,
+            now,
+          ],
+        );
+        const createdRow = await db.queryOne<Record<string, unknown>>(
+          'SELECT * FROM clinicians WHERE id = ?',
+          [id],
+        );
+        const created = mapClinicianRow(createdRow!);
+        const issued = await createSession(created);
+        await logAudit(created, 'CLINICIAN_REGISTERED', 'clinician', created.id, `Registered ${created.specialty} account.`);
+        return { clinician: created, session: issued };
+      });
       res.status(201).json({ token: session.token, clinician });
     } catch (err) {
+      if (isDuplicateKey(err)) return res.status(409).json({ error: 'A clinician account with that email already exists.' });
       fail(res, err, 'Registration failed');
     }
   });
@@ -792,17 +829,21 @@ async function bootstrap(): Promise<void> {
       const mrn = String(req.body?.mrn ?? '').trim().toUpperCase();
       const patientInitials = String(req.body?.patientInitials ?? '').trim().toUpperCase();
       const age = Number(req.body?.age);
-      const sex = String(req.body?.sex ?? 'Female');
-      const organBoard = String(req.body?.organBoard ?? 'Thoracic') as OrganBoard;
+      const sex = String(req.body?.sex ?? '');
+      const organBoard = String(req.body?.organBoard ?? '') as OrganBoard;
       const primaryDiagnosis = String(req.body?.primaryDiagnosis ?? '').trim();
       const histology = String(req.body?.histology ?? 'Pending final pathology review').trim();
-      const tnmT = String(req.body?.tnmT ?? 'T2').trim();
-      const tnmN = String(req.body?.tnmN ?? 'N0').trim();
-      const tnmM = String(req.body?.tnmM ?? 'M0').trim();
-      const ecog = Number(req.body?.ecog ?? 1);
+      // No clinical defaults: a missing value must be rejected, never filled in with a plausible one.
+      const tnmT = String(req.body?.tnmT ?? '').trim();
+      const tnmN = String(req.body?.tnmN ?? '').trim();
+      const tnmM = String(req.body?.tnmM ?? '').trim();
+      const ecogRaw = req.body?.ecog;
+      const ecog = ecogRaw === undefined || ecogRaw === null || ecogRaw === '' ? NaN : Number(ecogRaw);
       const urgency = String(req.body?.urgency ?? 'Priority') as CaseUrgency;
       const clinicalSummary = String(req.body?.clinicalSummary ?? '').trim();
-      const baselineSumMm = Number(req.body?.baselineSumMm ?? 35);
+      const baselineRaw = req.body?.baselineSumMm;
+      const baselineSumMm = baselineRaw === undefined || baselineRaw === null || baselineRaw === '' ? NaN : Number(baselineRaw);
+      const stageInput = String(req.body?.stageGroup ?? '').trim();
 
       if (!mrn || !patientInitials || !primaryDiagnosis || !clinicalSummary) {
         res.status(400).json({
@@ -810,12 +851,24 @@ async function bootstrap(): Promise<void> {
         });
         return;
       }
-      if (!Number.isFinite(age) || age < 1 || age > 120) {
-        res.status(400).json({ error: 'Age must be between 1 and 120.' });
+      if (!tnmT || !tnmN || !tnmM) {
+        res.status(400).json({ error: 'T, N and M categories are required.' });
+        return;
+      }
+      if (!Number.isInteger(age) || age < 1 || age > 120) {
+        res.status(400).json({ error: 'Age must be a whole number between 1 and 120.' });
         return;
       }
       if (!Number.isInteger(ecog) || ecog < 0 || ecog > 4) {
         res.status(400).json({ error: 'ECOG performance status must be a whole number from 0 to 4.' });
+        return;
+      }
+      if (!Number.isFinite(baselineSumMm) || baselineSumMm <= 0 || baselineSumMm > 2000) {
+        res.status(400).json({ error: 'Baseline target-lesion sum must be a number above 0 and up to 2000 mm.' });
+        return;
+      }
+      if (stageInput.length > 32) {
+        res.status(400).json({ error: 'Stage group must be 32 characters or fewer.' });
         return;
       }
       if (!VALID_BOARDS.has(organBoard) || !VALID_URGENCIES.has(urgency) || !VALID_SEX.has(sex)) {
@@ -848,9 +901,8 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
-      const id = `case-${organBoard.toLowerCase()}-${crypto.randomUUID().slice(0, 6)}`;
-      const stageGroup =
-        String(req.body?.stageGroup ?? '').trim() || deriveStageGroup(tnmT, tnmN, tnmM);
+      const id = `case-${organBoard.toLowerCase()}-${crypto.randomUUID().slice(0, 12)}`;
+      const stageGroup = stageInput || deriveStageGroup(tnmT, tnmN, tnmM, organBoard);
       const now = new Date().toISOString();
 
       const pathology = {
@@ -873,6 +925,8 @@ async function bootstrap(): Promise<void> {
         trialMatches: [],
       };
 
+      // The case and its audit row commit together or not at all.
+      await db.transaction(async () => {
       await db.execute(
         `INSERT INTO patient_cases (
           id, mrn, patient_initials, age, sex, organ_board, primary_diagnosis, histology,
@@ -903,7 +957,7 @@ async function bootstrap(): Promise<void> {
           JSON.stringify(pathology),
           JSON.stringify(genomics),
           mapBoardToPreset(organBoard),
-          Number.isFinite(baselineSumMm) ? baselineSumMm : 35,
+          baselineSumMm,
           null,
           now,
           now,
@@ -917,6 +971,7 @@ async function bootstrap(): Promise<void> {
         id,
         `Registered ${organBoard} case ${mrn}: ${primaryDiagnosis} (${stageGroup}).`,
       );
+      });
 
       const created = await db.queryOne<Record<string, unknown>>(
         'SELECT * FROM patient_cases WHERE id = ?',
@@ -924,6 +979,8 @@ async function bootstrap(): Promise<void> {
       );
       res.status(201).json({ patientCase: mapCaseRow(created!) });
     } catch (err) {
+      // Two simultaneous registrations of one MRN pass the duplicate check; the unique index catches the second.
+      if (isDuplicateKey(err)) return res.status(409).json({ error: 'A patient case with that MRN already exists.' });
       fail(res, err, 'Failed to create case');
     }
   });
@@ -1004,8 +1061,9 @@ async function bootstrap(): Promise<void> {
           if (typeof value !== 'string' || value.length > limit) return res.status(400).json({ error: 'One or more clinical fields exceed their limits.' });
           set(column, value.trim());
         }
-        if (!('stageGroup' in changes) && ['tnmT', 'tnmN', 'tnmM'].some((key) => key in changes)) {
-          set('stage_group', deriveStageGroup(String(changes.tnmT ?? current.tnmT), String(changes.tnmN ?? current.tnmN), String(changes.tnmM ?? current.tnmM)));
+        // Only the lung table is implemented; other boards keep the stage group the clinician typed.
+        if (current.organBoard === 'Thoracic' && !('stageGroup' in changes) && ['tnmT', 'tnmN', 'tnmM'].some((key) => key in changes)) {
+          set('stage_group', deriveStageGroup(String(changes.tnmT ?? current.tnmT), String(changes.tnmN ?? current.tnmN), String(changes.tnmM ?? current.tnmM), current.organBoard));
         }
         for (const [key, column] of [['pathology', 'pathology_json'], ['genomics', 'genomics_json'], ['treatmentHistory', 'treatment_history_json'], ['labs', 'labs_json']] as const) {
           if (!(key in changes)) continue;
@@ -1042,19 +1100,23 @@ async function bootstrap(): Promise<void> {
         }
         const current = mapCaseRow(row);
         if (!managesBoard(req.clinician!, current.organBoard)) return deny(res);
+        // Repeating the request must not stack audit rows or move updated_at.
+        if (Boolean(current.archivedAt) === archive) return res.json({ patientCase: current });
         const now = new Date().toISOString();
-        await db.execute('UPDATE patient_cases SET archived_at = ?, updated_at = ? WHERE id = ?', [
-          archive ? now : null,
-          now,
-          current.id,
-        ]);
-        await logAudit(
-          req.clinician!,
-          archive ? 'CASE_ARCHIVED' : 'CASE_RESTORED',
-          'patient_case',
-          current.id,
-          `${archive ? 'Archived' : 'Restored'} case ${current.mrn}.`,
-        );
+        await db.transaction(async () => {
+          await db.execute('UPDATE patient_cases SET archived_at = ?, updated_at = ? WHERE id = ?', [
+            archive ? now : null,
+            now,
+            current.id,
+          ]);
+          await logAudit(
+            req.clinician!,
+            archive ? 'CASE_ARCHIVED' : 'CASE_RESTORED',
+            'patient_case',
+            current.id,
+            `${archive ? 'Archived' : 'Restored'} case ${current.mrn}.`,
+          );
+        });
         const updated = await db.queryOne<Record<string, unknown>>(
           'SELECT * FROM patient_cases WHERE id = ?',
           [current.id],
@@ -1098,62 +1160,66 @@ async function bootstrap(): Promise<void> {
         !label ||
         !Number.isFinite(lengthMm) ||
         lengthMm < 0 ||
+        lengthMm > 500 ||
         ![x1, y1, x2, y2].every(Number.isFinite) ||
         !Number.isInteger(sliceIndex) ||
         sliceIndex < 0 ||
+        sliceIndex > 5000 ||
         (meanHu !== null && !Number.isFinite(meanHu)) ||
         label.length > 160 ||
         seriesId.length > 64 ||
-        lesionType.length > 32
+        !VALID_LESION_TYPES.has(lesionType)
       ) {
-        res.status(400).json({ error: 'Valid lesion label, slice, coordinates and calibrated millimeter length are required.' });
+        res.status(400).json({ error: 'Valid lesion label, lesion type, slice, coordinates and a calibrated length of up to 500 mm are required.' });
         return;
       }
-      if (!(await caseExists(caseId))) {
+
+      const id = `annot-${crypto.randomUUID().slice(0, 16)}`;
+      const now = new Date().toISOString();
+      // The case is checked and written in one transaction, so a sign-off cannot slip in between.
+      const annotation = await db.transaction(async () => {
+        if (!(await caseExists(caseId, true))) return null;
+        await db.execute(
+          `INSERT INTO imaging_annotations (
+            id, case_id, series_id, slice_index, label, lesion_type,
+            x1, y1, x2, y2, length_mm, mean_hu, author_name, author_specialty, created_at, author_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            caseId,
+            seriesId,
+            sliceIndex,
+            label,
+            lesionType,
+            x1,
+            y1,
+            x2,
+            y2,
+            lengthMm,
+            meanHu,
+            req.clinician!.fullName,
+            req.clinician!.specialty,
+            now,
+            req.clinician!.id,
+          ],
+        );
+        const createdRow = await db.queryOne<Record<string, unknown>>(
+          'SELECT * FROM imaging_annotations WHERE id = ?',
+          [id],
+        );
+        await logAudit(
+          req.clinician!,
+          'ANNOTATION_SAVED',
+          'imaging_annotation',
+          id,
+          `Saved ${lesionType} "${label}" (${lengthMm} mm, Slice ${sliceIndex + 1}) on case ${caseId}.`,
+        );
+        return mapAnnotationRow(createdRow!);
+      });
+      if (!annotation) {
         res.status(404).json({ error: 'Patient case not found or archived.' });
         return;
       }
-
-      const id = `annot-${crypto.randomUUID().slice(0, 8)}`;
-      const now = new Date().toISOString();
-      await db.execute(
-        `INSERT INTO imaging_annotations (
-          id, case_id, series_id, slice_index, label, lesion_type,
-          x1, y1, x2, y2, length_mm, mean_hu, author_name, author_specialty, created_at, author_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          caseId,
-          seriesId,
-          sliceIndex,
-          label,
-          lesionType,
-          x1,
-          y1,
-          x2,
-          y2,
-          lengthMm,
-          meanHu,
-          req.clinician!.fullName,
-          req.clinician!.specialty,
-          now,
-          req.clinician!.id,
-        ],
-      );
-
-      const createdRow = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM imaging_annotations WHERE id = ?',
-        [id],
-      );
-      const annotation = mapAnnotationRow(createdRow!);
-
-      await logAudit(
-        req.clinician!,
-        'ANNOTATION_SAVED',
-        'imaging_annotation',
-        id,
-        `Saved ${lesionType} "${label}" (${lengthMm} mm, Slice ${sliceIndex + 1}) on case ${caseId}.`,
-      );
 
       boardHub.broadcast(`case:${caseId}`, { type: 'annotation:saved', payload: annotation });
       res.status(201).json({ annotation });
@@ -1171,14 +1237,16 @@ async function bootstrap(): Promise<void> {
         if (!patientCase || !canReadCase(req.clinician!, patientCase)) return deny(res, 404);
         if (!isRadiologist(req.clinician!) || found.author_id !== req.clinician!.id) return deny(res);
         if (patientCase.archivedAt || patientCase.consensus) return res.status(409).json({ error: 'This case is read-only.' });
-        await db.execute('DELETE FROM imaging_annotations WHERE id = ?', [req.params.id]);
-        await logAudit(
-          req.clinician!,
-          'ANNOTATION_DELETED',
-          'imaging_annotation',
-          req.params.id,
-          `Removed imaging measurement ${req.params.id}.`,
-        );
+        await db.transaction(async () => {
+          await db.execute('DELETE FROM imaging_annotations WHERE id = ?', [req.params.id]);
+          await logAudit(
+            req.clinician!,
+            'ANNOTATION_DELETED',
+            'imaging_annotation',
+            req.params.id,
+            `Removed imaging measurement ${req.params.id}.`,
+          );
+        });
       }
       res.json({ ok: true });
     } catch (err) {
@@ -1235,6 +1303,8 @@ async function bootstrap(): Promise<void> {
   app.post(
     '/api/cases/:id/dicom',
     requireAuth,
+    // Role is checked before the body is buffered, so a non-radiologist cannot make the server hold 10 MB.
+    (req: AuthenticatedRequest, res, next) => { if (isRadiologist(req.clinician!)) next(); else deny(res); },
     express.raw({ type: () => true, limit: DICOM_MAX_FILE_BYTES }),
     async (req: AuthenticatedRequest, res) => {
       try {
@@ -1433,7 +1503,7 @@ async function bootstrap(): Promise<void> {
         || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 240) {
         return res.status(400).json({ error: 'Enter a valid meeting title, start time and duration.' });
       }
-      const id = `mtg-${crypto.randomUUID().slice(0, 8)}`;
+      const id = `mtg-${crypto.randomUUID().slice(0, 16)}`;
       const prepared = await db.transaction(async () => {
         const prepared = await prepareMeeting(actor, organBoard, req.body);
         if (!prepared) return false;
@@ -1521,7 +1591,10 @@ async function bootstrap(): Promise<void> {
         const now = new Date().toISOString();
         for (const item of agenda) {
           const patientCase = await loadCase(item.caseId, true);
-          if (!patientCase || !canReadCase(actor, patientCase) || (item.caseId === activeCaseId && patientCase.archivedAt)) return deny(res);
+          if (!patientCase || !canReadCase(actor, patientCase)) return deny(res);
+          if (item.caseId === activeCaseId && patientCase.archivedAt) {
+            return res.status(409).json({ error: 'The active case is archived. Restore it or choose another case.' });
+          }
         }
         await db.execute(`UPDATE mdt_meetings SET room_status = ?, active_case_id = ?, agenda_json = ?,
           assignments_json = ?, chair_name = ?, revision = revision + 1 WHERE id = ?`,
@@ -1637,7 +1710,7 @@ async function bootstrap(): Promise<void> {
           await db.execute(`INSERT INTO meeting_case_votes
             (id, case_id, meeting_id, clinician_id, clinician_name, specialty, option_label, rationale, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-            `vote-${crypto.randomUUID().slice(0, 8)}`, caseId, meetingId, actor.id, actor.fullName, actor.specialty, optionLabel, rationale, now,
+            `vote-${crypto.randomUUID().slice(0, 16)}`, caseId, meetingId, actor.id, actor.fullName, actor.specialty, optionLabel, rationale, now,
           ]);
         }
         await logAudit(actor, 'VOTE_CAST', 'patient_case', caseId, 'Recorded a clinical vote.');
@@ -1700,6 +1773,10 @@ async function bootstrap(): Promise<void> {
           followUpActions: input.followUpActions.map(({ specialty, task, dueWindow }: ConsensusPlan['followUpActions'][number]) => ({ specialty, task: task.trim(), dueWindow: dueWindow.trim() })),
           revision: crypto.randomUUID(),
         };
+        // Sign-off enforces the same cap, so an over-size draft must fail here rather than at the table.
+        if (Buffer.byteLength(JSON.stringify(draft), 'utf8') > 60000) {
+          return res.status(400).json({ error: 'The consensus draft is too long. Shorten it and save again.' });
+        }
         await db.execute('UPDATE patient_cases SET draft_json = ? WHERE id = ?', [JSON.stringify(draft), caseId]);
         await logAudit(actor, 'CONSENSUS_DRAFT_UPDATED', 'patient_case', caseId, 'Saved consensus draft.');
       });
@@ -1821,7 +1898,7 @@ async function bootstrap(): Promise<void> {
       if (patientCase?.archivedAt || meeting?.archivedAt || meeting?.roomStatus === 'Completed') {
         return res.status(409).json({ error: 'This discussion is read-only.' });
       }
-      const id = `msg-${crypto.randomUUID().slice(0, 8)}`;
+      const id = `msg-${crypto.randomUUID().slice(0, 16)}`;
       const now = new Date().toISOString();
       await db.execute(
         `INSERT INTO case_messages (
@@ -1879,32 +1956,44 @@ async function bootstrap(): Promise<void> {
   app.get('/api/audit', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const actor = req.clinician!;
-      const logs = [];
+      if (!actor.isAccessAdmin && !isCoordinator(actor) && !actor.isChair) return deny(res);
+      // Each source keeps its own 80-entry budget so a busy one cannot hide the others.
+      const PER_SOURCE = 80;
+      const logs: ReturnType<typeof mapAuditRow>[] = [];
       if (actor.isAccessAdmin) {
-        logs.push(...(await db.query("SELECT * FROM audit_logs WHERE resource_type = 'clinician' ORDER BY created_at DESC LIMIT 80")).map(mapAuditRow));
+        logs.push(...(await db.query(`SELECT * FROM audit_logs WHERE resource_type = 'clinician' ORDER BY created_at DESC LIMIT ${PER_SOURCE}`)).map(mapAuditRow));
       }
       if (isCoordinator(actor) && !actor.isAccessAdmin) {
-        const rows = await db.query("SELECT * FROM audit_logs WHERE resource_type = 'clinician' AND clinician_boards_json IS NOT NULL ORDER BY created_at DESC");
+        const rows = await db.query("SELECT * FROM audit_logs WHERE resource_type = 'clinician' AND clinician_boards_json IS NOT NULL ORDER BY created_at DESC LIMIT 1000");
+        let kept = 0;
         for (const row of rows) {
           const boards = boardList(JSON.parse(String(row.clinician_boards_json)));
-          if (boards?.length && boards.every((board) => actor.boards.includes(board))) logs.push(mapAuditRow(row));
-          if (logs.length >= 80) break;
+          if (boards?.length && boards.every((board) => actor.boards.includes(board))) { logs.push(mapAuditRow(row)); kept += 1; }
+          if (kept >= PER_SOURCE) break;
         }
       }
       if (isCoordinator(actor) || (isSpecialist(actor) && actor.isChair)) {
-        const rows = await db.query("SELECT * FROM audit_logs WHERE resource_type IN ('patient_case', 'mdt_meeting') ORDER BY created_at DESC");
+        const rows = await db.query("SELECT * FROM audit_logs WHERE resource_type IN ('patient_case', 'mdt_meeting', 'board') ORDER BY created_at DESC LIMIT 1000");
+        const cases = new Map<string, Awaited<ReturnType<typeof loadCase>>>();
+        const meetings = new Map<string, Awaited<ReturnType<typeof loadMeeting>>>();
+        let kept = 0;
         for (const log of rows.map(mapAuditRow)) {
-          if (logs.length >= 80) break;
+          if (kept >= PER_SOURCE) break;
+          let visible = false;
           if (log.resourceType === 'patient_case') {
-            const patientCase = await loadCase(log.resourceId);
-            if (patientCase && actor.boards.includes(patientCase.organBoard)) logs.push(log);
+            if (!cases.has(log.resourceId)) cases.set(log.resourceId, await loadCase(log.resourceId));
+            const patientCase = cases.get(log.resourceId);
+            visible = Boolean(patientCase && actor.boards.includes(patientCase.organBoard));
+          } else if (log.resourceType === 'board') {
+            visible = log.resourceId === 'All' || actor.boards.includes(log.resourceId as OrganBoard);
           } else {
-            const meeting = await loadMeeting(log.resourceId);
-            if (meeting?.participatingBoards.length && meeting.participatingBoards.every((board) => actor.boards.includes(board))) logs.push(log);
+            if (!meetings.has(log.resourceId)) meetings.set(log.resourceId, await loadMeeting(log.resourceId));
+            const meeting = meetings.get(log.resourceId);
+            visible = Boolean(meeting?.participatingBoards.length && meeting.participatingBoards.every((board) => actor.boards.includes(board)));
           }
+          if (visible) { logs.push(log); kept += 1; }
         }
       }
-      if (!actor.isAccessAdmin && !isCoordinator(actor) && !actor.isChair) return deny(res);
       res.json({ logs: logs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
     } catch (err) {
       fail(res, err, 'Failed to load audit log');
@@ -1951,10 +2040,23 @@ async function bootstrap(): Promise<void> {
     try {
       const caseId = String(req.body?.caseId ?? '').trim();
       const snapshotBase64 = String(req.body?.snapshotBase64 ?? '').trim();
-      const sliceMeta = req.body?.sliceMeta;
+      const rawMeta = req.body?.sliceMeta;
 
-      if (!caseId || !snapshotBase64 || !sliceMeta) {
+      if (!caseId || !snapshotBase64 || !isPlainObject(rawMeta)) {
         res.status(400).json({ error: 'Case ID, DICOM canvas snapshot, and slice metadata are required.' });
+        return;
+      }
+      // These values go into the model prompt, so they are rebuilt from typed fields rather than passed through.
+      const sliceMeta = {
+        modality: String(rawMeta.modality ?? '').slice(0, 16),
+        sliceIndex: Number(rawMeta.sliceIndex),
+        totalSlices: Number(rawMeta.totalSlices),
+        windowCenter: Number(rawMeta.windowCenter),
+        windowWidth: Number(rawMeta.windowWidth),
+        seriesDescription: String(rawMeta.seriesDescription ?? '').slice(0, 200),
+      };
+      if (![sliceMeta.sliceIndex, sliceMeta.totalSlices, sliceMeta.windowCenter, sliceMeta.windowWidth].every(Number.isFinite)) {
+        res.status(400).json({ error: 'Slice metadata is not valid.' });
         return;
       }
 
@@ -2032,10 +2134,19 @@ async function bootstrap(): Promise<void> {
     try {
       const caseId = String(req.body?.caseId ?? '').trim();
       const question = String(req.body?.question ?? '').trim();
-      const history = Array.isArray(req.body?.history) ? req.body.history : [];
+      // History is client-supplied: keep only well-formed turns so it cannot inject structure or crash the prompt builder.
+      const history = (Array.isArray(req.body?.history) ? req.body.history : [])
+        .filter((turn: unknown): turn is { role: 'user' | 'assistant'; text: string } => isPlainObject(turn)
+          && (turn.role === 'user' || turn.role === 'assistant') && typeof turn.text === 'string')
+        .slice(-8)
+        .map((turn: { role: 'user' | 'assistant'; text: string }) => ({ role: turn.role, text: turn.text.slice(0, 4000) }));
 
       if (!caseId || !question) {
         res.status(400).json({ error: 'Case ID and clinician question are required.' });
+        return;
+      }
+      if (question.length > 2000) {
+        res.status(400).json({ error: 'Keep the question under 2,000 characters.' });
         return;
       }
 
@@ -2075,11 +2186,22 @@ async function bootstrap(): Promise<void> {
 
   // Marketing site at /, clinical app at /app (API and WebSocket stay at /api and /ws).
   const sitePath = path.resolve(process.cwd(), 'site');
-  app.get(/^\/app$/, (_req, res) => res.redirect(301, '/app/'));
+  app.get(/^\/app$/, (req, res) => res.redirect(301, `/app/${req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''}`));
+  // /security/ is a typo for /security: send it to the real page instead of the 404 fallback.
+  app.get(/^\/([a-z0-9-]+)\/$/, (req, res, next) => {
+    const page = req.params[0];
+    if (page !== 'app' && fs.existsSync(path.join(sitePath, `${page}.html`))) res.redirect(301, `/${page}`);
+    else next();
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true, ws: process.env.DISABLE_HMR === 'true' ? false : { server } },
+      // fs.deny replaces Vite's defaults, so they are repeated; data/ holds the local SQLite file.
+      server: {
+        middlewareMode: true,
+        ws: process.env.DISABLE_HMR === 'true' ? false : { server },
+        fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/data/**', 'server.js'] },
+      },
       appType: 'spa',
     });
     app.use(express.static(sitePath, { extensions: ['html'] }));
@@ -2098,7 +2220,9 @@ async function bootstrap(): Promise<void> {
         },
       }),
     );
-    app.get('/app/*', (_req, res) => {
+    // A missing asset (anything with a file extension) must 404, not come back as the HTML shell.
+    app.get('/app/*', (req, res, next) => {
+      if (path.extname(req.path)) return next();
       res.sendFile(path.join(distPath, 'index.html'));
     });
     app.use(
@@ -2109,7 +2233,8 @@ async function bootstrap(): Promise<void> {
         },
       }),
     );
-    app.use((_req, res) => {
+    app.use((req, res) => {
+      if (path.extname(req.path) && path.extname(req.path) !== '.html') return res.status(404).type('text/plain').send('Not found');
       res.status(404).sendFile(path.join(sitePath, 'index.html'));
     });
   }
@@ -2132,6 +2257,10 @@ async function bootstrap(): Promise<void> {
   }, 60 * 60 * 1000);
   sessionSweep.unref();
 
+  // Proxies in front (Cloudflare, Hostinger) reuse connections for about a minute; Node's 5 s default races them into 502s.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
   const port = Number(process.env.PORT || 3000);
   server.listen(port, '0.0.0.0', () => {
     console.log(`[OncoBoard MDT] Server listening on http://0.0.0.0:${port} (SQL Engine: ${db.engine.toUpperCase()})`);
@@ -2143,8 +2272,16 @@ async function bootstrap(): Promise<void> {
     server.close(() => {
       db.close().finally(() => process.exit(0));
     });
-    setTimeout(() => process.exit(0), 10_000).unref();
+    // Open sockets and idle keep-alive connections would otherwise hold close() until the forced exit.
+    boardHub.closeAll();
+    server.closeIdleConnections();
+    setTimeout(() => {
+      console.warn('[OncoBoard MDT] Forced exit after 10 s; some connections did not close.');
+      process.exit(0);
+    }, 10_000).unref();
   };
+  // A rejected promise nobody awaited would kill the process; log it and keep serving.
+  process.on('unhandledRejection', (reason) => console.error('[OncoBoard MDT] Unhandled rejection:', reason));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 }

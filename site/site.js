@@ -25,7 +25,7 @@ const on=k=>page===k||(page==='article'&&k==='resources');
 const mark='<span class="mark" aria-hidden="true"><i style="height:42%;background:var(--thor)"></i><i style="height:76%;background:var(--neuro)"></i><i style="height:100%;background:var(--breast)"></i><i style="height:60%;background:var(--gi)"></i><i style="height:86%;background:var(--heme)"></i></span>';
 const hdr=$('#site-header');
 if(hdr)hdr.outerHTML=`<div class="prog" id="prog" aria-hidden="true"></div>
-<a class="sr" href="#main" style="position:absolute;left:12px;top:12px;z-index:100" onfocus="this.classList.remove('sr')" onblur="this.classList.add('sr')">Skip to content</a>
+<a class="sr skip" href="#main" style="position:absolute;left:12px;top:12px;z-index:100" onfocus="this.classList.remove('sr')" onblur="this.classList.add('sr')">Skip to content</a>
 <header class="nav" id="nav"><div class="wrap">
 <a class="brand" href="./" aria-label="OncoBoard MDT home">${mark}OncoBoard<small>MDT</small></a>
 <nav class="links" aria-label="Primary">${NAV.map(n=>`<a href="${n[1]}"${on(n[0])?' class="on" aria-current="page"':''}>${n[2]}</a>`).join('')}</nav>
@@ -51,8 +51,10 @@ paintIcons();
 
 /* ---------- theme ---------- */
 const themeCbs=[];const tb=$('#theme');
+let tc=$('meta[name="theme-color"]');if(!tc){tc=document.createElement('meta');tc.name='theme-color';document.head.appendChild(tc)}
+if(!$('link[rel~="icon"]')){const ic=document.createElement('link');ic.rel='icon';ic.type='image/svg+xml';ic.href='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'+[['0284C7',13],['7C3AED',24],['DB2777',32],['D97706',19],['059669',28]].map((b,i)=>`<rect x="${i*7}" y="${32-b[1]}" width="4" height="${b[1]}" rx="2" fill="#${b[0]}"/>`).join('')+'</svg>');document.head.appendChild(ic)}
 const isDark=()=>root.dataset.theme?root.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
-function paintTheme(){if(tb){tb.innerHTML=svg(isDark()?'sun':'moon');tb.setAttribute('aria-label',isDark()?'Switch to light theme':'Switch to dark theme')}themeCbs.forEach(f=>f(isDark()))}
+function paintTheme(){tc.content=isDark()?'#0A0C10':'#F7F6F2';if(tb){tb.innerHTML=svg(isDark()?'sun':'moon');tb.setAttribute('aria-label',isDark()?'Switch to light theme':'Switch to dark theme')}themeCbs.forEach(f=>f(isDark()))}
 try{const t=localStorage.getItem('ob-b-theme');if(t)root.dataset.theme=t}catch(e){}
 if(tb)tb.onclick=()=>{root.dataset.theme=isDark()?'light':'dark';try{localStorage.setItem('ob-b-theme',root.dataset.theme)}catch(e){}paintTheme()};
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',paintTheme);
@@ -65,11 +67,13 @@ addEventListener('scroll',onScroll,{passive:true});onScroll();
 
 /* ---------- mobile menu ---------- */
 const sheet=$('#sheet'),mb=$('#menu');
-function openSheet(o){if(!sheet)return;if(o){sheet.hidden=false;requestAnimationFrame(()=>sheet.classList.add('open'));$$('.sheet a.big').forEach((a,i)=>a.style.transitionDelay=(60+i*40)+'ms');$('#close').focus()}else{sheet.classList.remove('open');setTimeout(()=>sheet.hidden=true,300);mb&&mb.focus()}mb&&mb.setAttribute('aria-expanded',o);document.body.style.overflow=o?'hidden':''}
+let sheetOpen=false,sheetT;
+function openSheet(o){if(!sheet)return;sheetOpen=o;clearTimeout(sheetT);if(o){sheet.hidden=false;requestAnimationFrame(()=>sheetOpen&&sheet.classList.add('open'));$$('.sheet a.big').forEach((a,i)=>a.style.transitionDelay=(60+i*40)+'ms');$('#close').focus()}else{sheet.classList.remove('open');sheetT=setTimeout(()=>sheet.hidden=true,300);mb&&mb.focus()}mb&&mb.setAttribute('aria-expanded',o);document.body.style.overflow=o?'hidden':''}
 if(mb)mb.onclick=()=>openSheet(true);
 const cl=$('#close');if(cl)cl.onclick=()=>openSheet(false);
 $$('.sheet a').forEach(a=>a.addEventListener('click',()=>openSheet(false)));
-addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet&&!sheet.hidden)openSheet(false)});
+// focus trap: Tab and Shift+Tab cycle between the first and last control inside the open sheet
+addEventListener('keydown',e=>{if(!sheetOpen)return;if(e.key==='Escape')return openSheet(false);if(e.key!=='Tab')return;const f=$$('#sheet a[href],#sheet button'),a=f[0],z=f[f.length-1],out=!sheet.contains(document.activeElement);if(e.shiftKey?out||document.activeElement===a:out||document.activeElement===z){e.preventDefault();(e.shiftKey?z:a).focus()}});
 
 /* ---------- helpers ---------- */
 const placePill=(p,b)=>{if(!p||!b)return;p.style.width=b.offsetWidth+'px';p.style.transform=`translateX(${b.offsetLeft}px)`};

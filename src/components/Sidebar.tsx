@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { canAudit, canManageClinicians } from '../lib/access';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -46,6 +47,41 @@ export function Sidebar({
   onCloseMobile,
   hasLiveMeeting,
 }: SidebarProps) {
+  const drawerRef = useRef<HTMLElement>(null);
+  const closeMobileRef = useRef(onCloseMobile);
+  closeMobileRef.current = onCloseMobile;
+
+  // Mobile drawer is a modal dialog: focus the close button, trap Tab, close on Esc, return focus to the opener.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    drawerRef.current?.querySelector<HTMLElement>('button[aria-label="Close navigation menu"]')?.focus({ preventScroll: true });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMobileRef.current();
+        return;
+      }
+      if (e.key !== 'Tab' || !drawerRef.current) return;
+      const items = Array.from(drawerRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]'));
+      if (items.length === 0) return;
+      const active = document.activeElement;
+      const outside = !active || !drawerRef.current.contains(active);
+      if (e.shiftKey && (outside || active === items[0])) {
+        e.preventDefault();
+        items[items.length - 1].focus();
+      } else if (!e.shiftKey && (outside || active === items[items.length - 1])) {
+        e.preventDefault();
+        items[0].focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [mobileOpen]);
+
   const navItems: {
     id: ActiveNavSection;
     label: string;
@@ -137,6 +173,7 @@ export function Sidebar({
               key={item.id}
               type="button"
               whileTap={{ scale: 0.985 }}
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => {
                 onSelectSection(item.id);
                 onCloseMobile();
@@ -181,6 +218,7 @@ export function Sidebar({
         <div className="space-y-0.5">
           <button
             type="button"
+            aria-pressed={(activeSection === 'registry' || activeSection === 'analytics') && selectedOrganFilter === 'All'}
             onClick={() => {
               onSelectOrganFilter('All');
               if (activeSection !== 'analytics') onSelectSection('registry');
@@ -221,6 +259,7 @@ export function Sidebar({
               <button
                 key={board}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
                   onSelectOrganFilter(board);
                   if (activeSection !== 'analytics') onSelectSection('registry');
@@ -294,6 +333,10 @@ export function Sidebar({
               aria-hidden="true"
             />
             <motion.aside
+              ref={drawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation menu"
               initial={{ x: -272 }}
               animate={{ x: 0 }}
               exit={{ x: -272 }}

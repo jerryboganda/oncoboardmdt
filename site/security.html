@@ -6,6 +6,7 @@
 <title>Security · OncoBoard MDT</title>
 <meta name="description" content="How OncoBoard MDT de-identifies cases, controls access, records an audit trail and keeps AI inside clear limits.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="site.css">
 <script>try{var t=localStorage.getItem('ob-b-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -39,13 +40,13 @@
 <div class="phero"><div class="wrap">
   <p class="crumb"><a href="./">Home</a><span class="sep">/</span><span>Security</span></p>
   <h1 class="ptitle"><span class="ln"><span>Patient data,</span></span><span class="ln"><span class="hl">handled like it matters.</span></span></h1>
-  <p class="plede">OncoBoard holds the clinical detail a tumour board needs and nothing that names the patient. <b>This page sets out what is stored, who can change it, where it travels and what your organisation keeps control of.</b></p>
+  <p class="plede">OncoBoard holds the clinical detail a tumour board needs and has no field for the patient's name. <b>This page sets out what is stored, who can change it, where it travels and what your organisation keeps control of.</b></p>
   <div class="cta-row"><a class="btn btn-p mag" href="contact.html">Bring Your Questionnaire <span class="ar" data-i="arrow"></span></a><a class="btn btn-s" href="#architecture">See the Architecture</a></div>
   <div class="pstats">
     <div><div class="v mono">0</div><p>Fields for a patient's full name</p></div>
     <div><div class="v mono">scrypt</div><p>Password hashing with a per-user salt</p></div>
     <div><div class="v mono">12 h</div><p>Before a session expires</p></div>
-    <div><div class="v mono">11</div><p>Clinical actions written to the audit log</p></div>
+    <div><div class="v mono">31</div><p>Distinct actions written to the audit log</p></div>
   </div>
   <div class="spectrum" aria-hidden="true"></div>
 </div></div>
@@ -59,13 +60,13 @@
   <div class="frow" id="data" style="border-top:0">
     <div>
       <span class="n"><i style="background:var(--thor)"></i>01 · Data</span>
-      <h2 class="h3big">De-identified by design.</h2>
+      <h2 class="h3big">Identified by MRN and initials.</h2>
       <p class="body">A case is identified by its MRN and the patient's initials. The case record has no field for a full name, date of birth or address, so there is nowhere to type one.</p>
       <ul class="checks">
         <li><span data-i="check"></span>Stored: MRN, initials, age, sex, board, urgency and status.</li>
         <li><span data-i="check"></span>Stored: TNM, AJCC stage group, ECOG, pathology, IHC, NGS variants, labs, treatment history and trial matches.</li>
         <li><span data-i="check"></span>Stored: saved measurements, votes, minutes, case chat and the audit log.</li>
-        <li><span data-i="check"></span>Not sent to the server: uploaded DICOM files. They are parsed in the clinician's browser.</li>
+        <li><span data-i="check"></span>Stored: uploaded DICOM files, unchanged and with their headers, kept with the case. The viewer parses them in the clinician's browser.</li>
       </ul>
     </div>
     <div class="mock" aria-label="Example case record as stored">
@@ -80,8 +81,8 @@
         <div><dt>NGS · Tier I-A</dt><dd>EGFR p.Leu858Arg</dd></div>
         <div><dt>Status</dt><dd class="st-info">In Review</dd></div>
       </dl>
-      <div class="rowx"><span data-i="x" style="width:15px;height:15px;color:var(--dim)"></span><div style="min-width:0"><div class="m">Full name · date of birth · address</div><div class="d">The case record has no field for these</div></div><span class="s st-dim">Not stored</span></div>
-      <p class="callout warn"><b>DICOM headers can carry a name.</b> Uploaded series stay in the browser and only the measurements you save reach the server. The viewer still shows header tags, so upload de-identified exports from PACS.</p>
+      <div class="rowx"><span data-i="x" style="width:15px;height:15px;color:var(--dim)"></span><div style="min-width:0"><div class="m">Full name · date of birth · address</div><div class="d">The case record has no field for these</div></div><span class="s st-dim">No field</span></div>
+      <p class="callout warn"><b>DICOM headers can carry a name.</b> Uploaded series are stored with the case exactly as uploaded, headers included, and only clinicians with access to the case's board can open them. The viewer shows the patient name as initials, but the stored file is not altered, so upload de-identified exports from PACS.</p>
     </div>
   </div>
 
@@ -118,14 +119,14 @@
     <div>
       <span class="n"><i style="background:var(--breast)"></i>03 · Audit</span>
       <h2 class="h3big">Who did what, and when.</h2>
-      <p class="body">Each clinical change writes an audit entry with the clinician, their specialty, the action, the record it touched and the time. Your IT team reads it in the Audit &amp; Database view.</p>
-      <div class="actions" aria-label="Audited actions">
-        <span class="tag">Case created</span><span class="tag">Case updated</span><span class="tag">Measurement saved</span><span class="tag">Measurement deleted</span><span class="tag">Session scheduled</span><span class="tag">Vote cast</span><span class="tag">Consensus signed</span><span class="tag">AI synthesis</span><span class="tag">AI slice read</span><span class="tag">AI minutes drafted</span><span class="tag">Clinician registered</span>
+      <p class="body">Each clinical change writes an audit entry with the clinician, their specialty, the action, the record it touched and the time. Access administrators, coordinators and chairs read it in the Audit &amp; Database view.</p>
+      <div class="actions" role="group" aria-label="Audited actions">
+        <span class="tag">Case created, updated, archived, restored</span><span class="tag">Measurement saved, deleted</span><span class="tag">Imaging uploaded, opened, deleted</span><span class="tag">Board meeting scheduled, updated, archived, restored</span><span class="tag">Vote cast</span><span class="tag">Consensus draft saved</span><span class="tag">Consensus signed</span><span class="tag">Report exported</span><span class="tag">Analytics exported</span><span class="tag">AI synthesis</span><span class="tag">AI slice read</span><span class="tag">AI minutes drafted</span><span class="tag">Account registered, created, deactivated, reactivated</span><span class="tag">Password changed, reset</span><span class="tag">Access updated, board removed, roster imported, owner enrolled</span>
       </div>
     </div>
     <div class="mock" aria-label="Example audit entries">
       <div class="mock-h">Audit log · ONC-2026-4102 <small>Example entries</small></div>
-      <div class="rowx"><span class="mono" style="font-size:12px;color:var(--dim)">07:46:12</span><div style="min-width:0"><div class="m">Measurement saved</div><div class="d">Diagnostic Radiology · Target lesion 1 · 24.5 mm</div></div><span class="s st-info">Imaging</span></div>
+      <div class="rowx"><span class="mono" style="font-size:12px;color:var(--dim)">07:46:12</span><div style="min-width:0"><div class="m">Measurement saved</div><div class="d">Diagnostic Radiology · Target lesion 1 · 36.2 mm</div></div><span class="s st-info">Imaging</span></div>
       <div class="rowx"><span class="mono" style="font-size:12px;color:var(--dim)">07:49:30</span><div style="min-width:0"><div class="m">AI slice read</div><div class="d">Diagnostic Radiology · slice 42</div></div><span class="s" style="color:var(--neuro)">AI</span></div>
       <div class="rowx"><span class="mono" style="font-size:12px;color:var(--dim)">07:52:40</span><div style="min-width:0"><div class="m">Vote cast</div><div class="d">Surgical Oncology · not for upfront resection</div></div><span class="s st-info">Vote</span></div>
       <div class="rowx"><span class="mono" style="font-size:12px;color:var(--dim)">07:54:18</span><div style="min-width:0"><div class="m">AI minutes drafted</div><div class="d">Medical Oncology · chair</div></div><span class="s" style="color:var(--neuro)">AI</span></div>
@@ -140,7 +141,7 @@
     <div class="head"><div><p class="lab">AI governance</p><h2 class="h2">The AI can draft.<br><span class="soft">It cannot decide.</span></h2></div><p class="intro">OncoBoard's four assistants use the Google Gemini API. These are the limits they work inside.</p></div>
     <div class="cards">
       <div class="card"><span class="ic"><span data-i="radio"></span></span><h3>Called on request</h3><p>The server calls the model only when a clinician presses an assistant button. Nothing runs in the background, and without an API key configured nothing is sent at all.</p></div>
-      <div class="card"><span class="ic"><span data-i="eye"></span></span><h3>What leaves the server</h3><p>Case synthesis and case questions send the de-identified case context. A slice read sends a rendered image of the current slice, not the DICOM file. Minutes send the votes and recent case discussion.</p></div>
+      <div class="card"><span class="ic"><span data-i="eye"></span></span><h3>What leaves the server</h3><p>Case synthesis and case questions send the case context, identified by MRN and initials only, with no full name. A slice read sends a rendered image of the current slice with its window settings and the case summary, not the DICOM file. Minutes send the votes and recent case discussion.</p></div>
       <div class="card"><span class="ic"><span data-i="sparkles"></span></span><h3>Labelled and disclaimed</h3><p>Every output is headed "AI Decision Support" and ends with a disclaimer, wherever it appears.</p></div>
       <div class="card"><span class="ic"><span data-i="vote"></span></span><h3>Cannot act on the record</h3><p>Assistants cannot vote, sign off or edit a case. A clinician reads the draft and does each of those.</p></div>
       <div class="card"><span class="ic"><span data-i="list"></span></span><h3>On the audit log</h3><p>Synthesis, slice reads and drafted minutes are written to the audit log with the clinician who asked.</p></div>
@@ -152,11 +153,11 @@
 <!-- ARCHITECTURE -->
 <section class="sec" id="architecture" style="padding-top:0">
   <div class="wrap">
-    <div class="head"><div><p class="lab">Architecture</p><h2 class="h2">One server.<br><span class="soft">One database.</span></h2></div><p class="intro">OncoBoard is a React 19 web app, a Node.js and Express server with a WebSocket hub, and a MySQL database. The recommended deployment serves it over HTTPS and WSS.</p></div>
+    <div class="head"><div><p class="lab">Architecture</p><h2 class="h2">One server.<br><span class="soft">One database.</span></h2></div><p class="intro">OncoBoard is a React 19 web app, a Node.js and Express server with a WebSocket hub, and a MySQL or SQLite database. The recommended deployment serves it over HTTPS and WSS.</p></div>
     <figure class="dgwrap rv" style="margin-inline:0">
       <svg class="dg" viewBox="0 0 960 420" role="img" aria-labelledby="dg-t dg-d">
         <title id="dg-t">OncoBoard data flow</title>
-        <desc id="dg-d">Clinician browsers connect over HTTPS and WSS to a Node.js and Express server with a WebSocket hub. The server reads and writes a MySQL database. Both sit inside the deployment your organisation approves. The server calls the Google Gemini API only when a clinician requests an assistant, sending de-identified case context.</desc>
+        <desc id="dg-d">Clinician browsers connect over HTTPS and WSS to a Node.js and Express server with a WebSocket hub. The server reads and writes a MySQL or SQLite database, which also holds the stored DICOM files. Both sit inside the deployment your organisation approves. The server calls the Google Gemini API only when a clinician requests an assistant, sending case context identified by MRN and initials only, or a rendered image of the current slice.</desc>
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0 10 5 0 10z"/></marker>
           <marker id="ahai" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head ai" d="M0 0 10 5 0 10z"/></marker>
@@ -167,7 +168,7 @@
         <rect class="box" x="20" y="138" width="210" height="144" rx="16"/>
         <text class="t" x="40" y="176">Clinician browser</text>
         <text class="s" x="40" y="202">React 19 web app</text>
-        <text class="s" x="40" y="224">DICOM parsed locally</text>
+        <text class="s" x="40" y="224">DICOM read in browser</text>
         <text class="m" x="40" y="258">Signed-in sessions</text>
 
         <path class="flow" d="M234 196 H300" marker-end="url(#ah)" marker-start="url(#ah)"/>
@@ -185,17 +186,18 @@
         <path class="flow" d="M560 214 H604" marker-end="url(#ah)" marker-start="url(#ah)"/>
 
         <rect class="box" x="608" y="150" width="144" height="128" rx="16"/>
-        <text class="t" x="628" y="188">MySQL</text>
-        <text class="s" x="628" y="214">Cases, votes,</text>
-        <text class="s" x="628" y="234">measurements,</text>
-        <text class="s" x="628" y="254">audit log</text>
+        <text class="t" x="628" y="188">Database</text>
+        <text class="s" x="628" y="210">MySQL or SQLite</text>
+        <text class="s" x="628" y="228">Cases, votes,</text>
+        <text class="s" x="628" y="246">DICOM files,</text>
+        <text class="s" x="628" y="264">audit log</text>
 
         <path class="flow ai" d="M490 96 C 520 40, 700 20, 800 64" marker-end="url(#ahai)"/>
         <rect class="box" x="800" y="40" width="144" height="108" rx="16"/>
         <text class="t" x="818" y="76">Gemini API</text>
         <text class="s" x="818" y="100">AI assistants</text>
         <text class="m" x="818" y="128">On request only</text>
-        <text class="m" x="560" y="112">De-identified context</text>
+        <text class="m" x="560" y="112">MRN + initials only</text>
       </svg>
       <figcaption class="legend"><span><i aria-hidden="true"></i>Clinical data in transit</span><span><i class="ai" aria-hidden="true"></i>AI request, only when a clinician asks</span><span><i class="zn" aria-hidden="true"></i>Inside your approved deployment</span></figcaption>
     </figure>
@@ -210,14 +212,14 @@
       <table class="cmp">
         <thead><tr><th scope="col">Area</th><th scope="col">OncoBoard provides</th><th scope="col">Your organisation provides</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Hosting</th><td>A Node.js app with a MySQL schema that runs on standard hosting</td><td>The server, database and network it runs on, or approval of the host</td></tr>
+          <tr><th scope="row">Hosting</th><td>A Node.js app that runs on standard hosting with a MySQL or SQLite database</td><td>The server, database and network it runs on, or approval of the host</td></tr>
           <tr><th scope="row">Encryption in transit</th><td>An app and WebSocket service that run behind HTTPS and WSS</td><td>The TLS certificate and the HTTPS endpoint</td></tr>
-          <tr><th scope="row">Backups</th><td>All case data in one MySQL database</td><td>Backup schedule, retention and tested restores</td></tr>
+          <tr><th scope="row">Backups</th><td>All case data, including stored imaging, in one database</td><td>Backup schedule, retention and tested restores</td></tr>
           <tr><th scope="row">User accounts</th><td>Clinician accounts with specialty, title, institution and chair flag</td><td>Who gets an account, and removing leavers</td></tr>
           <tr><th scope="row">Sessions</th><td>Random bearer tokens that expire after 12 hours</td><td>Device policy for shared reading-room workstations</td></tr>
           <tr><th scope="row">De-identification</th><td>No field for a full name, date of birth or address</td><td>De-identified DICOM exports and identifier-free free text</td></tr>
           <tr><th scope="row">AI</th><td>On-request calls, labelled output, no write access to the record</td><td>The decision to use AI and the API key under your own agreement</td></tr>
-          <tr><th scope="row">Audit</th><td>An audit entry for every clinical change and AI draft</td><td>Who reviews the log, and how often</td></tr>
+          <tr><th scope="row">Audit</th><td>An audit entry for each action listed under Audit</td><td>Who reviews the log, and how often</td></tr>
           <tr><th scope="row">Governance</th><td>A walkthrough of this page with your team</td><td>DPIA, clinical safety sign-off and local operating procedures</td></tr>
         </tbody>
       </table>
@@ -234,11 +236,11 @@
   <div class="wrap faq">
     <div><p class="lab">Questions</p><h2 class="h2">Asked by<br><span class="soft">governance teams.</span></h2></div>
     <div class="faq-list">
-      <details open><summary>Where is patient data stored?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">In the MySQL database of the deployment you approve. Uploaded DICOM series are parsed in the clinician's browser and are not sent to the server; only measurements you choose to save are stored.</div></details>
+      <details open><summary>Where is patient data stored?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">In the database of the deployment you approve, MySQL or SQLite. That includes uploaded DICOM series: the viewer parses them in the clinician's browser, and they are also stored with the case, unchanged and with their headers, up to 10 MB per file and 256 MB per case. Only clinicians with access to the case's board can open them, and a radiologist on that board can delete them while the case is open.</div></details>
       <details><summary>Does OncoBoard store patient names?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">The case record has no field for a full name, date of birth or address. Cases carry an MRN and initials. DICOM headers and free-text fields are the two places a name could still appear, which is why we ask for de-identified exports and a local rule on free text.</div></details>
-      <details><summary>Is any data sent to an AI provider?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Only when a clinician presses an assistant button. The server then sends the de-identified case context, or a rendered image of the current slice, to the Google Gemini API using the key your organisation configures. With no key configured, no AI request is made.</div></details>
+      <details><summary>Is any data sent to an AI provider?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Only when a clinician presses an assistant button. The server then sends the case context (MRN and initials, no full name), or a rendered image of the current slice with the case summary, to the Google Gemini API using the key your organisation configures. With no key configured, no AI request is made.</div></details>
       <details><summary>Can clinicians type identifiers into free text?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Yes. The clinical summary and case chat store what is typed. Your local policy should say identifiers stay out of free text, in the same way it does for email and meeting notes today.</div></details>
-      <details><summary>What does the audit log record, and what doesn't it?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">It records clinical changes and AI drafts: cases created and updated, measurements saved and deleted, sessions scheduled, votes cast, consensus signed, AI synthesis, slice reads and minutes, and new clinician accounts. It does not record who viewed a case.</div></details>
+      <details><summary>What does the audit log record, and what doesn't it?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">It records 31 kinds of action: case changes, measurements, stored imaging, board meetings, votes, consensus drafts and sign-off, report and analytics exports, AI synthesis, slice reads and minutes, and clinician account and access changes. It does not record who opened a case record, sign-ins or case chat. The exception is stored imaging: opening a case's images is logged, once per clinician, case and 10 minutes.</div></details>
       <details><summary>Which certifications does OncoBoard hold?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">This page describes only the controls that exist in the product today. We cover certification and assurance status in the demo, with your information governance lead in the room.</div></details>
     </div>
   </div>

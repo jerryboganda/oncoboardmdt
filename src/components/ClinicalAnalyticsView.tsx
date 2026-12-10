@@ -196,7 +196,7 @@ export function ClinicalAnalyticsView({
             <span>Multi-Disciplinary Operations</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
-              {cases.length} live cases · {meetings.length} active schedules
+              {cases.length} live cases · {meetings.length} board meetings
             </span>
             <span aria-hidden="true">·</span>
             <span>{selectedOrgan === 'All' ? 'All Organ Boards' : `${selectedOrgan} Board Scope`}</span>
@@ -204,6 +204,11 @@ export function ClinicalAnalyticsView({
           <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-ink">
             Clinical Analytics &amp; Tumour Board Performance
           </h2>
+          {throughputSeries.some((point) => point.includesSampleBaseline) && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+              Months through Nov 2026 include institutional sample baseline figures alongside live records. Later months show live records only.
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -537,7 +542,7 @@ export function ClinicalAnalyticsView({
                   tickLine={false}
                 />
                 <YAxis
-                  domain={[0, turnaroundMode === 'urgent' ? 48 : 90]}
+                  domain={[0, (dataMax: number) => Math.ceil(Math.max(dataMax, slaLimit) * 1.15)]}
                   tick={{ fill: palette.axisText, fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
@@ -701,7 +706,7 @@ export function ClinicalAnalyticsView({
               Subspecialty Turnaround Breakdown
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Fastest cohort turnaround: {kpis.fastestBoard} Oncology
+              {kpis.fastestBoard ? `Fastest cohort turnaround: ${kpis.fastestBoard} Oncology` : 'No measured turnaround yet'}
             </p>
           </div>
 

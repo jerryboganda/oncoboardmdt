@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { getSession } from './auth';
 import { canReadRoom, canReadRoomCase, isRadiologist, loadMeeting, visibleMeeting } from './access';
@@ -37,35 +38,54 @@ class RealtimeBoardHub {
     }, HEARTBEAT_MS);
     heartbeat.unref();
 
-    server.on('upgrade', async (req: IncomingMessage, socket, head) => {
-      const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host || 'localhost'}`);
-      if (reqUrl.pathname !== '/ws') {
-        return;
-      }
-
-      const token = reqUrl.searchParams.get('token');
-      const roomId = (reqUrl.searchParams.get('room') || 'global').slice(0, 96);
-      let session: Awaited<ReturnType<typeof getSession>> = null;
-      try {
-        session = await getSession(token);
-      } catch (err) {
-        console.error('[ws] Session lookup failed:', err);
-      }
-
-      if (socket.destroyed) return;
-      if (!session || session.clinician.mustChangePassword || !await canReadRoom(session.clinician, roomId).catch(() => false)) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    server.on('upgrade', (req: IncomingMessage, socket, head) => {
+      // A reset socket would otherwise throw an unhandled 'error' event while we await the session lookup.
+      socket.on('error', () => undefined);
+      this.handleUpgrade(req, socket, head).catch((err) => {
+        console.error('[ws] Upgrade failed:', err);
         socket.destroy();
-        return;
-      }
+      });
+    });
+  }
 
-      this.wss?.handleUpgrade(req, socket, head, (ws) => {
-        void this.registerClient(ws, roomId, session!.token, session!.clinician, {
-          clinicianId: session!.clinician.id,
-          fullName: session!.clinician.fullName,
-          specialty: session!.clinician.specialty,
-          joinedAt: new Date().toISOString(),
-        });
+  // Stops accepting work on shutdown so open sockets cannot hold the process until the forced exit.
+  public closeAll(): void {
+    for (const ws of this.wss?.clients ?? []) ws.close(1001);
+  }
+
+  private async handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    // A malformed Host header makes URL() throw; that is a bad request, not a crash.
+    let reqUrl: URL;
+    try { reqUrl = new URL(req.url ?? '/', `http://${req.headers.host || 'localhost'}`); }
+    catch { socket.destroy(); return; }
+    if (reqUrl.pathname !== '/ws') {
+      // Dev leaves other upgrades to Vite HMR; in production nothing else answers, so a stray socket would hang open forever.
+      if (process.env.NODE_ENV === 'production') socket.destroy();
+      return;
+    }
+
+    const token = reqUrl.searchParams.get('token');
+    const roomId = (reqUrl.searchParams.get('room') || 'global').slice(0, 96);
+    let session: Awaited<ReturnType<typeof getSession>> = null;
+    try {
+      session = await getSession(token);
+    } catch (err) {
+      console.error('[ws] Session lookup failed:', err);
+    }
+
+    if (socket.destroyed) return;
+    if (!session || session.clinician.mustChangePassword || !await canReadRoom(session.clinician, roomId).catch(() => false)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    this.wss?.handleUpgrade(req, socket, head, (ws) => {
+      void this.registerClient(ws, roomId, session!.token, session!.clinician, {
+        clinicianId: session!.clinician.id,
+        fullName: session!.clinician.fullName,
+        specialty: session!.clinician.specialty,
+        joinedAt: new Date().toISOString(),
       });
     });
   }

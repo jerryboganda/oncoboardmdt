@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { Archive, ArchiveRestore, CalendarPlus, Clock, Radio, Users, X } from 'lucide-react';
 import { getOrganBoardTheme } from '../lib/organPalette';
@@ -19,6 +19,8 @@ interface MeetingsViewProps {
   onMeetingArchived: (meeting: MdtMeeting) => void;
   onMeetingRestored: (meeting: MdtMeeting) => void;
   onEnterLiveRoom: (meetingId: string) => void;
+  /** While the workspace is still loading, the empty state is withheld. */
+  loading?: boolean;
 }
 
 export function MeetingsView({
@@ -32,6 +34,7 @@ export function MeetingsView({
   onMeetingArchived,
   onMeetingRestored,
   onEnterLiveRoom,
+  loading = false,
 }: MeetingsViewProps) {
   const { pushToast } = useToast();
   const [archiveTarget, setArchiveTarget] = useState<MdtMeeting | null>(null);
@@ -48,7 +51,10 @@ export function MeetingsView({
   const [presenters, setPresenters] = useState<Record<string, string>>({});
   const boards = organBoard === 'Multi-Organ' ? multiBoards : [organBoard];
   const chairs = clinicians.filter((item) => isSpecialist(item) && item.isChair && !item.disabledAt && boards.every((board) => item.boards.includes(board)));
-  const availableCases = cases.filter((item) => !item.consensus && boards.some((board) => item.organBoard === board || item.referredBoards.includes(board)));
+  // While editing, keep the current agenda's cases listed even once they have consensus, so "(N selected)" matches what is visible.
+  const agendaCaseIds = new Set(editTarget?.agenda.map((entry) => entry.caseId));
+  const availableCases = cases.filter((item) => agendaCaseIds.has(item.id)
+    || (!item.consensus && boards.some((board) => item.organBoard === board || item.referredBoards.includes(board))));
   // Tomorrow at 14:00 local time, in the format a datetime-local input expects.
   const [scheduledStart, setScheduledStart] = useState(() => {
     const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -60,6 +66,16 @@ export function MeetingsView({
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Edit Agenda fills a form that sits far below the list on mobile: bring it into view and focus its first editable field.
+  useEffect(() => {
+    if (!editTarget) return;
+    const form = formRef.current;
+    form?.scrollIntoView({ block: 'start' });
+    form?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled])')?.focus({ preventScroll: true });
+  }, [editTarget]);
 
   const toggleCaseSelection = (id: string) => {
     setSelectedCaseIds((prev) =>
@@ -95,7 +111,7 @@ export function MeetingsView({
       setSelectedCaseIds([]);
       setPresenters({});
       pushToast({
-        title: 'Tumour Board scheduled',
+        title: editTarget ? 'Agenda saved' : 'Tumour Board scheduled',
         description: `${meeting.title} (${meeting.organBoard} Board) saved with ${meeting.agenda.length} queued case(s).`,
         variant: 'success',
         organBoard: meeting.organBoard,
@@ -148,8 +164,10 @@ export function MeetingsView({
   };
 
   const handleToggleLive = async (meeting: MdtMeeting) => {
+    if (togglingId) return;
     const nextStatus = meeting.roomStatus === 'Live' ? 'Completed' : 'Live';
     let updated: MdtMeeting;
+    setTogglingId(meeting.id);
     try {
       ({ meeting: updated } = await api.updateMeeting(meeting.id, { roomStatus: nextStatus, revision: meeting.revision }));
     } catch (err) {
@@ -160,6 +178,8 @@ export function MeetingsView({
         organBoard: meeting.organBoard,
       });
       return;
+    } finally {
+      setTogglingId(null);
     }
     onMeetingUpdated(updated);
     pushToast({
@@ -192,6 +212,16 @@ export function MeetingsView({
         </div>
 
         <div className="space-y-3">
+          {meetings.length === 0 && !loading && (
+            <section aria-label="No tumour board sessions" className="rounded-lg bg-panel border border-hairline py-12 px-6 text-center">
+              <p className="text-sm font-medium text-ink">No tumour board sessions scheduled</p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {isCoordinator(clinician)
+                  ? 'Use the form to schedule the first session for your board.'
+                  : 'An MDT Coordinator schedules sessions for each board. They will appear here.'}
+              </p>
+            </section>
+          )}
           {meetings.map((m) => {
             const token = getOrganBoardTheme(m.organBoard);
             return (
@@ -212,7 +242,7 @@ export function MeetingsView({
                               ? 'inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold'
                               : m.roomStatus === 'Completed'
                                 ? 'text-slate-500 dark:text-slate-400'
-                                : 'text-blue-700 dark:text-sky-400 font-medium'
+                                : 'text-amber-700 dark:text-amber-400 font-medium'
                           }
                         >
                           {m.roomStatus === 'Live' && <Radio className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -249,14 +279,17 @@ export function MeetingsView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {((m.roomStatus === 'Scheduled' && Boolean(m.chairId) && managesMeeting(clinician, m)) || (m.roomStatus === 'Live' && (managesMeeting(clinician, m) || isActingChair(clinician, m)))) && <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
                         onClick={() => handleToggleLive(m)}
-                        className="px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap transition-colors"
+                        disabled={togglingId === m.id}
+                        className="px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap transition-colors disabled:opacity-50"
                       >
-                        {m.roomStatus === 'Live' ? 'End Session' : 'Go Live'}
+                        {togglingId === m.id
+                          ? (m.roomStatus === 'Live' ? 'Ending...' : 'Starting...')
+                          : m.roomStatus === 'Live' ? 'End Session' : 'Go Live'}
                       </motion.button>}
                       {(m.roomStatus === 'Scheduled' || (m.roomStatus === 'Live' && !m.chairId))
                         && (managesMeeting(clinician, m) || (m.organBoard === 'Multi-Organ' && !m.participatingBoards.length && isCoordinator(clinician))) &&
@@ -316,13 +349,13 @@ export function MeetingsView({
                                   className={`h-1.5 w-1.5 rounded-xs shrink-0 ${caseToken.swatchClass}`}
                                   aria-hidden="true"
                                 />
-                                <span className="font-mono text-slate-400">0{idx + 1}.</span>
+                                <span className="font-mono text-slate-400">{String(idx + 1).padStart(2, '0')}.</span>
                                 <span className="font-mono font-medium">
                                   {matched?.mrn ?? item.caseId}
                                 </span>
                                 <span className="truncate">{matched?.primaryDiagnosis ?? 'Queued Case'}</span>
                               </span>
-                              <span className="font-mono text-[11px] tabular-nums text-slate-500 shrink-0">
+                              <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
                                 {item.allocatedMinutes}m
                               </span>
                             </div>
@@ -393,6 +426,7 @@ export function MeetingsView({
       {/* Right: Schedule New Tumour Board Session Form */}
       {isCoordinator(clinician) && <div className="lg:col-span-5">
         <form
+          ref={formRef}
           onSubmit={handleSchedule}
           className="relative overflow-hidden rounded-lg bg-panel border border-hairline sticky top-22"
         >
@@ -519,7 +553,7 @@ export function MeetingsView({
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleCaseSelection(c.id)}
-                      className="mt-0.5 accent-blue-700"
+                      className="mt-0.5 accent-blue-700 dark:accent-sky-400"
                     />
                     <span className="min-w-0">
                       <span className="font-mono font-semibold text-ink">

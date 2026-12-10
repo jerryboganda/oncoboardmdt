@@ -1,11 +1,13 @@
 <!doctype html>
 <html lang="en">
 <head>
+<base href="/">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>OncoBoard MDT · Tumour boards that end in a decision</title>
 <meta name="description" content="OncoBoard MDT is the live workspace for multidisciplinary tumour boards: complete dossiers, one synced DICOM view, specialty votes and a signed recommendation for every case.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="site.css">
 <script>try{var t=localStorage.getItem('ob-b-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -35,7 +37,7 @@
         <div class="fl fl1" data-sp="-.22"><div class="t"><i class="sw" style="background:var(--thor)"></i>ONC-2026-4102 · Thoracic Board</div><div class="v">AJCC T2b N2 M0 · Stage IIIA</div></div>
         <div class="fl fl2" data-sp=".16"><div class="t"><i class="sw" style="background:var(--neuro)"></i>NGS · Tier I-A</div><div class="v">EGFR p.Leu858Arg · VAF 31.8%</div></div>
         <div class="fl fl3" data-sp="-.12"><div class="t"><i class="sw" style="background:var(--heme)"></i>Live Board Room</div><div class="v st-ok">Quorum Met · 3 specialties</div></div>
-        <div class="fl fl4" data-sp=".1"><div class="t"><i class="sw" style="background:var(--gi)"></i>RECIST 1.1 · Target 1</div><div class="v">RUL · 24.5 mm</div></div>
+        <div class="fl fl4" data-sp=".1"><div class="t"><i class="sw" style="background:var(--gi)"></i>RECIST 1.1 · Target 1</div><div class="v">RUL · 36.2 mm</div></div>
       </div>
     </div>
   </div>
@@ -59,7 +61,7 @@
       <div>
         <h3>The same board, two Tuesdays.</h3>
         <p class="intro">NHS England's 2020 guidance asks teams to give full discussion to complex cases and manage the rest against agreed standards of care. That only works if each case arrives prepared and leaves recorded.</p>
-        <div class="tgl2" role="tablist" aria-label="Compare a board meeting"><span class="pill" aria-hidden="true"></span><button type="button" role="tab" aria-selected="true" data-m="today">Today</button><button type="button" role="tab" aria-selected="false" data-m="with">With OncoBoard</button></div>
+        <div class="tgl2" role="group" aria-label="Compare a board meeting"><span class="pill" aria-hidden="true"></span><button type="button" aria-pressed="true" data-m="today">Today</button><button type="button" aria-pressed="false" data-m="with">With OncoBoard</button></div>
       </div>
       <ol class="tl" id="tl" data-mode="today" aria-live="polite"></ol>
     </div>
@@ -94,13 +96,13 @@
 <!-- WORKFLOW -->
 <section class="sec" id="workflow" style="padding-top:clamp(60px,8vw,110px)">
   <div class="wrap">
-    <div class="head"><div><p class="lab">Workflow</p><h2 class="h2">One case.<br><span class="soft">Intake to signed.</span></h2></div><p class="intro">Follow ONC-2026-4102, a 64-year-old with right upper lobe adenocarcinoma, through a Thoracic Board. Every panel below is interactive. <a class="link" href="product.html">See the full platform <span data-i="arrow" style="width:15px;height:15px"></span></a></p></div>
+    <div class="head"><div><p class="lab">Workflow</p><h2 class="h2">One case.<br><span class="soft">Intake to signed.</span></h2></div><p class="intro">Follow ONC-2026-4102, an example case of a 64-year-old with right upper lobe adenocarcinoma, through a Thoracic Board. Every panel below is interactive. <a class="link" href="product.html">See the full platform <span data-i="arrow" style="width:15px;height:15px"></span></a></p></div>
     <div class="stack">
       <div class="sc">
         <div><span class="num"><i style="background:var(--thor)"></i>01 · Prepare</span><h3>Register once. Arrive complete.</h3><p>The coordinator enters MRN, initials, board and urgency. TNM resolves to an AJCC stage group. Pathology, IHC, NGS and trial matches attach to the same case, so nothing is chased by email the night before.</p>
           <ul><li><span data-i="check"></span>MRN and initials only. The case record has no field for a full name.</li><li><span data-i="check"></span>Routine, Priority and Urgent triage against a 72-hour SLA.</li></ul></div>
         <div class="mock" aria-label="Case Registry and Patient Dossier example">
-          <div class="mock-h">Case Registry · Thoracic <small>4 of 18 cases</small></div>
+          <div class="mock-h">Case Registry · Thoracic <small>Example data · 4 of 18 cases</small></div>
           <div class="rowx"><i class="sw" style="background:var(--thor)"></i><div style="min-width:0"><div class="m">ONC-2026-4102 · R.K.</div><div class="d">T2b N2 M0 · Stage IIIA · ECOG 1</div></div><span class="s st-warn">Priority</span></div>
           <div class="rowx"><i class="sw" style="background:var(--thor)"></i><div style="min-width:0"><div class="m">ONC-2026-4110 · F.N.</div><div class="d">KRAS G12C · second line</div></div><span class="s st-risk">Urgent</span></div>
           <div class="rowx"><i class="sw" style="background:var(--thor)"></i><div style="min-width:0"><div class="m">ONC-2026-4093 · S.H.</div><div class="d">ALK fusion · restaging</div></div><span class="s st-info">In Review</span></div>
@@ -204,8 +206,9 @@
         <div class="kpi"><div class="l"><i class="sw" style="background:var(--risk)"></i>Urgent turnaround</div><div class="v"><span data-k="31">31</span><small>h avg</small></div><div class="c">Urgent triage only</div></div>
         <div class="kpi"><div class="l"><i class="sw" style="background:var(--heme)"></i>Consensus Reached</div><div class="v"><span data-k="91">91</span><small>%</small></div><div class="c">Of cases discussed</div></div>
       </div>
+      <p class="note-ex">Example data for illustration.</p>
       <div class="chart">
-        <div class="chart-h"><div><h3>Average turnaround by board</h3><p>Hours from intake to Consensus Reached</p></div><div class="segc" role="tablist" aria-label="Case filter" id="segc"><span class="pill" aria-hidden="true"></span><button type="button" role="tab" aria-selected="true" data-f="all">All Cases</button><button type="button" role="tab" aria-selected="false" data-f="urgent">Urgent Triage</button></div></div>
+        <div class="chart-h"><div><h3>Average turnaround by board</h3><p>Hours from intake to Consensus Reached</p></div><div class="segc" role="group" aria-label="Case filter" id="segc"><span class="pill" aria-hidden="true"></span><button type="button" aria-pressed="true" data-f="all">All Cases</button><button type="button" aria-pressed="false" data-f="urgent">Urgent Triage</button></div></div>
         <div class="plot" role="img" aria-label="Bar chart of average turnaround by board against a 72 hour SLA, example data">
           <div class="yax"><span style="bottom:0">0</span><span style="bottom:25%">25</span><span style="bottom:50%">50</span><span style="bottom:75%">75</span><span style="bottom:100%">100</span></div>
           <div class="area"><span class="grid-l" style="bottom:25%"></span><span class="grid-l" style="bottom:50%"></span><span class="grid-l" style="bottom:75%"></span><span class="grid-l" style="bottom:100%"></span><span class="sla" style="bottom:72%"><span>SLA 72 h</span></span><div class="bars" id="bars"></div></div>
@@ -227,7 +230,7 @@
       <div class="ti"><span class="ic"><span data-i="clock"></span></span><h3>Short-lived sessions</h3><p>Sessions expire after 12 hours and are revoked at sign-out.</p><p class="spec">256-bit random bearer token</p></div>
       <div class="ti"><span class="ic"><span data-i="list"></span></span><h3>Everything on the record</h3><p>Registrations, measurements, votes and sign-offs write to an audit log with who did what and when.</p><p class="spec">Audit & Database view for IT</p></div>
       <div class="ti"><span class="ic"><span data-i="sparkles"></span></span><h3>AI inside clear limits</h3><p>Assistants draft and answer. Only a clinician can vote, ratify or edit the record.</p><p class="spec">Labelled · disclaimed · human sign-off</p></div>
-      <div class="ti"><span class="ic"><span data-i="server"></span></span><h3>Runs where you choose</h3><p>OncoBoard runs on Node.js and MySQL, so it can be deployed on infrastructure your governance team approves.</p><p class="spec">Node.js · MySQL · WebSocket sync</p></div>
+      <div class="ti"><span class="ic"><span data-i="server"></span></span><h3>Runs where you choose</h3><p>OncoBoard runs on Node.js with a MySQL or SQLite database, so it can be deployed on infrastructure your governance team approves.</p><p class="spec">Node.js · MySQL or SQLite · WebSocket sync</p></div>
     </div>
   </div>
 </section>
@@ -239,7 +242,7 @@
     <div class="faq-list">
       <details open><summary>Does OncoBoard replace our PACS?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">No. It reads DICOM in the browser for board review: windowing, slice navigation and calibrated measurements. Primary diagnostic reporting stays on your PACS workstation.</div></details>
       <details><summary>We already meet on Teams or Zoom. Do we stop?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Keep your call for audio and video. OncoBoard handles what a screen share can't: one synced slice for everyone, the dossier, the votes and the signed record.</div></details>
-      <details><summary>Do patient names ever enter the system?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Cases are identified by MRN and initials, and the case record has no field for a full name. Uploaded DICOM files are read in your browser and not sent to the server, but their headers can still carry a name, so upload de-identified exports.</div></details>
+      <details><summary>Do patient names ever enter the system?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Cases are identified by MRN and initials, and the case record has no field for a full name. The viewer shows DICOM patient names as initials, but uploaded files are stored with the case unchanged, headers included, and a header can still carry a name, so upload de-identified exports.</div></details>
       <details><summary>Can the AI make or change a decision?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">No. Every AI output is labelled and ends with a disclaimer. The assistants draft summaries, slice reads and minutes, and answer questions. Voting, ratifying and editing the record are clinician actions only.</div></details>
       <details><summary>What is on record after a case is discussed?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Each specialty's vote with its rationale, the ratified recommendation, the minutes, any RECIST measurements and an audit trail. The consensus report exports per case for your EHR.</div></details>
       <details><summary>How does the demo work?<span class="pl" aria-hidden="true"><span data-i="plus"></span></span></summary><div class="ans">Thirty minutes, online. We set up your boards and roles in a sandbox and run a de-identified sample case from intake to a signed consensus report, with your team driving.</div></details>
@@ -266,7 +269,7 @@
           <button class="btn btn-p mag" type="submit">Book a Demo <span class="ar" data-i="arrow"></span></button>
           <p class="prev">Design preview. Submitting here sends nothing.</p>
         </div>
-        <div class="done" id="done" role="status"><span data-i="check" style="width:28px;height:28px;color:#34D399"></span><h3>Request recorded.</h3><p id="done-t"></p><p class="prev">Design preview. Nothing was sent.</p></div>
+        <div class="done" id="done" role="status"><span data-i="check" style="width:28px;height:28px;color:#34D399"></span><h3>Preview only. Nothing was sent.</h3><p id="done-t"></p><p class="prev">Design preview. No one will contact you.</p></div>
       </form>
     </div>
   </div>
@@ -285,7 +288,7 @@ const {svg,paintIcons,$,$$,RM,FINE,root,G,placePill}=OB;
 const BOARDS=[['--thor','Thoracic Oncology'],['--neuro','Neuro Oncology'],['--breast','Breast Oncology'],['--gi','GI Oncology'],['--heme','Heme Oncology']];
 let HUES=[];function readHues(){const cs=getComputedStyle(root);HUES=BOARDS.map(b=>cs.getPropertyValue(b[0]).trim())}
 const cv=$('#ribbon'),c=cv.getContext('2d'),rw=$('#rw'),rl=$('#rlabel');let w,h,dpr,mx=.5,my=.5,tmx=.5,tmy=.5,tm=0,hot=-1,hov=false;
-function size(){dpr=Math.min(devicePixelRatio||1,2);w=cv.clientWidth;h=cv.clientHeight;cv.width=w*dpr;cv.height=h*dpr;c.setTransform(dpr,0,0,dpr,0,0)}
+function size(){dpr=Math.min(devicePixelRatio||1,2);w=cv.clientWidth;h=cv.clientHeight;cv.width=w*dpr;cv.height=h*dpr;c.setTransform(dpr,0,0,dpr,0,0);if(RM)draw()}
 const bandY=(b,u,pass)=>{const bw=h/9,pull=Math.exp(-((u-mx)**2)/.025)*(my-.5)*h*(hov?.55:.2);return h*.5+Math.sin(u*4.6+tm*.9+b*.5)*h*.17+Math.sin(u*10.5-tm*.55+b*1.3)*h*.035+(b-2)*bw*.95+pull+(pass?bw*.78:0)};
 function draw(){
   c.clearRect(0,0,w,h);
@@ -299,15 +302,15 @@ function hit(px,py){const u=px/w;for(let b=0;b<5;b++){const a=bandY(b,u,0),z=ban
 rw.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();if(e.clientY<r.top||e.clientY>r.bottom)return;hov=true;tmx=(e.clientX-r.left)/r.width;tmy=(e.clientY-r.top)/r.height;
   if(FINE){const b=hit(e.clientX-r.left,e.clientY-r.top);hot=b;if(b>=0){$('#rtx').textContent=BOARDS[b][1];$('#rsw').style.background=HUES[b];rl.style.left=(e.clientX-r.left)+'px';rl.style.top=(e.clientY-r.top+(cv.offsetTop))+'px';rl.classList.add('on')}else rl.classList.remove('on')}});
 rw.addEventListener('pointerleave',()=>{hov=false;hot=-1;tmx=.5;tmy=.5;rl.classList.remove('on')});
-readHues();size();addEventListener('resize',size);OB.onTheme(readHues);
+readHues();size();addEventListener('resize',size);OB.onTheme(()=>{readHues();if(RM)draw()});
 let ribbonOn=true;new IntersectionObserver(es=>{ribbonOn=es[0].isIntersecting}).observe(cv);
 (function loop(){if(ribbonOn||RM){mx+=(tmx-mx)*.08;my+=(tmy-my)*.08;draw();if(!RM)tm+=.011}if(!RM)requestAnimationFrame(loop)})();
 
 /* evidence: two Tuesdays */
 const DAY={today:[['Mon 23:40','The NGS report lands as a PDF. The coordinator forwards it to four people and hopes someone opens it.'],['Tue 07:31','Radiology shares a screen. Fourteen people watch one cursor.'],['07:44','"Can you go back two slices?" The window resets. The measurement is read out loud.'],['07:52','Performance status isn\'t in the notes. The case is deferred to next week.'],['Wed 16:10','Minutes are typed up from handwritten notes. The surgeon\'s dissent doesn\'t make it in.']],
- with:[['Mon 23:40','NGS variants attach to the case with tier, VAF and actionable therapy, next to pathology and staging.'],['Tue 07:31','The radiologist presents. Every connected screen follows the same slice and window.'],['07:44','Target lesion 1 is measured once, calibrated, and saved to the case at 24.5 mm.'],['07:52','ECOG 1 is already in the dossier. Specialties vote. Quorum is met at three.'],['07:56','The chair signs off. Minutes are drafted, edited and exported before the next case loads.']]};
+ with:[['Mon 23:40','NGS variants attach to the case with tier, VAF and actionable therapy, next to pathology and staging.'],['Tue 07:31','The radiologist presents. Every connected screen follows the same slice and window.'],['07:44','Target lesion 1 is measured once, calibrated, and saved to the case at 36.2 mm.'],['07:52','ECOG 1 is already in the dossier. Specialties vote. Quorum is met at three.'],['07:56','The chair signs off. Minutes are drafted, edited and exported before the next case loads.']]};
 const tl=$('#tl'),tbtn=$$('.tgl2 button'),tpill=$('.tgl2 .pill');
-function setDay(m,anim){tbtn.forEach(b=>b.setAttribute('aria-selected',b.dataset.m===m));placePill(tpill,tbtn.find(b=>b.dataset.m===m));tl.dataset.mode=m;
+function setDay(m,anim){tbtn.forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));placePill(tpill,tbtn.find(b=>b.dataset.m===m));tl.dataset.mode=m;
   tl.innerHTML=DAY[m].map(r=>`<li><span class="tm">${r[0]}</span><span class="tx">${r[1]}</span></li>`).join('');
   if(anim&&G)gsap.from('#tl li',{y:14,opacity:0,duration:.5,stagger:.06,ease:'power3.out'})}
 tbtn.forEach(b=>b.onclick=()=>setDay(b.dataset.m,true));
@@ -335,7 +338,7 @@ function renderCT(){const lo=W.wc-W.ww/2,d=img.data;for(let k=0;k<N*N;k++){let g
 renderCT();
 // canvas is object-fit:cover in a 16:10 box: overlay maps the central band of the square
 const Lc=[(1-.42)/2*N,(1-.18)/2*N-60];
-$('#ov').innerHTML=`<g stroke="#38BDF8" stroke-width="1.4" fill="none" vector-effect="non-scaling-stroke"><circle cx="${Lc[0]}" cy="${Lc[1]}" r="20" stroke-dasharray="3 3" opacity=".75" vector-effect="non-scaling-stroke"/><line id="cal" x1="${Lc[0]-11}" y1="${Lc[1]-3}" x2="${Lc[0]+11}" y2="${Lc[1]+3}" vector-effect="non-scaling-stroke"/></g><g><rect x="${Lc[0]+24}" y="${Lc[1]-30}" width="78" height="17" rx="3" fill="#05070B" stroke="#1E293B"/><text x="${Lc[0]+30}" y="${Lc[1]-18}" fill="#38BDF8" font-family="JetBrains Mono, monospace" font-size="10">24.5 mm</text></g>`;
+$('#ov').innerHTML=`<g stroke="#38BDF8" stroke-width="1.4" fill="none" vector-effect="non-scaling-stroke"><circle cx="${Lc[0]}" cy="${Lc[1]}" r="20" stroke-dasharray="3 3" opacity=".75" vector-effect="non-scaling-stroke"/><line id="cal" x1="${Lc[0]-11}" y1="${Lc[1]-3}" x2="${Lc[0]+11}" y2="${Lc[1]+3}" vector-effect="non-scaling-stroke"/></g><g><rect x="${Lc[0]+24}" y="${Lc[1]-30}" width="78" height="17" rx="3" fill="#05070B" stroke="#1E293B"/><text x="${Lc[0]+30}" y="${Lc[1]-18}" fill="#38BDF8" font-family="JetBrains Mono, monospace" font-size="10">36.2 mm</text></g>`;
 const ctv=$('#ctv'),huEl=$('#hu');
 ctv.addEventListener('pointermove',e=>{const r=ctv.getBoundingClientRect(),i=((e.clientX-r.left)/r.width*N)|0,j=(((e.clientY-r.top)/r.height)*200+60)|0;if(i<0||j<0||i>=N||j>=N)return;huEl.innerHTML=`<b>${Math.round(hu[j*N+i])} HU</b> · x ${i} y ${j}`});
 ctv.addEventListener('pointerleave',()=>huEl.textContent='Hover to read HU');
@@ -376,7 +379,7 @@ setRole(0);
 /* AI copilot */
 const QA=[
  ['Does LAURA apply to this patient?','Likely, if the board confirms the disease is unresectable. LAURA enrolled unresectable stage III NSCLC with EGFR exon 19 deletion or L858R and no progression after chemoradiation. This patient has p.Leu858Arg and AJCC T2b N2 M0. Median progression-free survival was 39.1 months with osimertinib against 5.6 months with placebo. Confirm no progression on the post-chemoradiation CT.','Lu et al., NEJM 2024 · doi:10.1056/NEJMoa2402614'],
- ['Which lesion should be RECIST target 1?','The spiculated right upper lobe mass, 24.5 mm long axis on slice 42. It is measurable (at least 10 mm) and reproducible. Measure the subcarinal node on its short axis: a node needs 15 mm or more to be a target lesion.','RECIST 1.1 · Eisenhauer et al., Eur J Cancer 2009'],
+ ['Which lesion should be RECIST target 1?','The spiculated right upper lobe mass, 36.2 mm long axis on slice 42. It is measurable (at least 10 mm) and reproducible. Measure the station 4R node on its short axis: a node needs 15 mm or more to be a target lesion.','RECIST 1.1 · Eisenhauer et al., Eur J Cancer 2009'],
  ['Summarise this case for the surgeon','64-year-old, right upper lobe adenocarcinoma, T2b N2 M0, Stage IIIA, ECOG 1. EGFR p.Leu858Arg, PD-L1 65% TPS. The open question is whether the N2 disease is resectable. If it is not, the board is leaning towards chemoradiation followed by osimertinib.','From the Patient Dossier · ONC-2026-4102']];
 const log=$('#log'),qc=$('#qchips');let typing;
 qc.innerHTML=QA.map((q,i)=>`<button type="button" data-q="${i}" aria-pressed="${i===0}">${q[0]}</button>`).join('');
@@ -394,12 +397,12 @@ const AB=[['Thoracic','--thor',54,30],['Neuro','--neuro',81,44],['Breast','--bre
 $('#bars').innerHTML=AB.map(b=>`<div class="bar"><i style="background:var(${b[1]});transform:scaleY(${b[2]/100})"></i><b style="bottom:${b[2]}%">${b[2]} h</b></div>`).join('');
 $('#xax').innerHTML=AB.map(b=>`<span><i class="sw" style="background:var(${b[1]})"></i>${b[0]}</span>`).join('');
 const segc=$$('#segc button'),spill=$('#segc .pill');
-function setF(f){segc.forEach(b=>b.setAttribute('aria-selected',b.dataset.f===f));placePill(spill,segc.find(b=>b.dataset.f===f));
+function setF(f){segc.forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===f));placePill(spill,segc.find(b=>b.dataset.f===f));
   $$('#bars .bar').forEach((el,i)=>{const v=AB[i][f==='all'?2:3];el.querySelector('i').style.transform=`scaleY(${v/100})`;const lb=el.querySelector('b');lb.style.bottom=v+'%';lb.textContent=v+' h';lb.classList.toggle('breach',v>72)})}
 segc.forEach(b=>b.onclick=()=>setF(b.dataset.f));
-const layoutPills=()=>{placePill(tpill,tbtn.find(b=>b.getAttribute('aria-selected')==='true'));placePill(spill,segc.find(b=>b.getAttribute('aria-selected')==='true'));setRole(rbtn.findIndex(b=>b.getAttribute('aria-selected')==='true'))};
+const layoutPills=()=>{placePill(tpill,tbtn.find(b=>b.getAttribute('aria-pressed')==='true'));placePill(spill,segc.find(b=>b.getAttribute('aria-pressed')==='true'));setRole(rbtn.findIndex(b=>b.getAttribute('aria-selected')==='true'))};
 setF('all');addEventListener('resize',layoutPills);
-if(!RM)new IntersectionObserver((es,o)=>{if(!es[0].isIntersecting)return;o.disconnect();const bi=$$('#bars .bar i'),bl=$$('#bars .bar b');bi.forEach(e=>{e.style.transition='none';e.style.transform='scaleY(0)'});bl.forEach(e=>{e.style.transition='none';e.style.bottom='0%'});void document.body.offsetHeight;bi.forEach((e,i)=>e.style.transition=`transform .9s cubic-bezier(.2,.9,.2,1) ${i*70}ms`);bl.forEach((e,i)=>e.style.transition=`bottom .9s cubic-bezier(.2,.9,.2,1) ${i*70}ms`);setF($('#segc [aria-selected="true"]').dataset.f)},{threshold:.4}).observe($('.chart'));document.fonts&&document.fonts.ready.then(layoutPills);
+if(!RM)new IntersectionObserver((es,o)=>{if(!es[0].isIntersecting)return;o.disconnect();const bi=$$('#bars .bar i'),bl=$$('#bars .bar b');bi.forEach(e=>{e.style.transition='none';e.style.transform='scaleY(0)'});bl.forEach(e=>{e.style.transition='none';e.style.bottom='0%'});void document.body.offsetHeight;bi.forEach((e,i)=>e.style.transition=`transform .9s cubic-bezier(.2,.9,.2,1) ${i*70}ms`);bl.forEach((e,i)=>e.style.transition=`bottom .9s cubic-bezier(.2,.9,.2,1) ${i*70}ms`);setF($('#segc [aria-pressed="true"]').dataset.f)},{threshold:.4}).observe($('.chart'));document.fonts&&document.fonts.ready.then(layoutPills);
 
 /* demo form */
 const BCH=[['Thoracic','--thor'],['Neuro','--neuro'],['Breast','--breast'],['GI','--gi'],['Heme','--heme'],['Multi-Organ','--accent']];

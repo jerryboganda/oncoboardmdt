@@ -61,6 +61,14 @@ function CaseChatThread({
   const [sendError, setSendError] = useState<string | null>(null);
   const pendingMessages = useRef<CaseMessage[] | null>(null);
   const session = useRef(tokenVersion);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  // Only follow new messages while the reader is already at the bottom, so reading older notes is never interrupted.
+  const nearBottomRef = useRef(true);
+
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (feed && nearBottomRef.current) feed.scrollTop = feed.scrollHeight;
+  }, [messages, loading]);
 
   const syncMessages = useCallback(() => {
     const incoming: CaseMessage[] = [];
@@ -119,6 +127,7 @@ function CaseChatThread({
         body: body.trim(),
       });
       if (submitSession !== session.current) return;
+      nearBottomRef.current = true;
       pendingMessages.current?.push(message);
       setMessages((previous) => mergeMessages(previous, [message]));
       setBody((current) => current === body ? '' : current);
@@ -156,8 +165,18 @@ function CaseChatThread({
       </div>
 
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {loadError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{loadError}</p>}
+      <div
+        ref={feedRef}
+        role="log"
+        aria-live="polite"
+        aria-label={`${title} messages`}
+        onScroll={(e) => {
+          const feed = e.currentTarget;
+          nearBottomRef.current = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+        }}
+        className="flex-1 overflow-y-auto p-4 space-y-3"
+      >
+        {loadError && <p role="alert" className="text-xs text-rose-700 dark:text-rose-400">{loadError}</p>}
         {loading ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">Loading clinical thread...</p>
         ) : messages.length === 0 && !loadError ? (
@@ -198,9 +217,14 @@ function CaseChatThread({
       </div>
 
       {/* Composer */}
-      <form hidden={readOnly} onSubmit={handleSubmit} className="p-3 border-t border-hairline space-y-2">
+      {readOnly ? (
+        <p className="p-3 border-t border-hairline text-xs text-slate-500 dark:text-slate-400">
+          This channel is read-only because the case is archived or the board session has ended.
+        </p>
+      ) : (
+      <form onSubmit={handleSubmit} className="p-3 border-t border-hairline space-y-2">
         {sendError && (
-          <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+          <p role="alert" className="text-xs text-rose-700 dark:text-rose-400">
             {sendError}
           </p>
         )}
@@ -229,7 +253,7 @@ function CaseChatThread({
             type="text"
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            placeholder="Post clinical update, @mention specialty, or log handoff..."
+            placeholder="Post clinical update or log handoff..."
             className="flex-1 min-w-[200px] px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink placeholder:text-slate-400"
           />
 
@@ -243,6 +267,7 @@ function CaseChatThread({
           </button>
         </div>
       </form>
+      )}
     </div>
   );
 }

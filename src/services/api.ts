@@ -69,7 +69,9 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
   for (let attempt = 0; ; attempt += 1) {
     await waitForTurn();
     res = await fetch(url, { ...options, headers });
-    if (res.status !== 429 || attempt >= RETRY_DELAYS_MS.length || options.signal?.aborted) break;
+    // The edge's 429 has no JSON body; the app's own lockout 429 does and must surface at once, not after 39 s of retries.
+    const edgeLimit = res.status === 429 && !res.headers.get('content-type')?.includes('application/json');
+    if (!edgeLimit || attempt >= RETRY_DELAYS_MS.length || options.signal?.aborted) break;
     await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     if (options.signal?.aborted) break;
   }
@@ -83,10 +85,12 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
 
 async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await authFetch(url, options);
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const data = (await res.json().catch(() => null)) as ({ error?: string } & T) | null;
   if (!res.ok) {
-    throw new Error(data.error || `Request failed with status ${res.status}`);
+    throw new Error(data?.error || `Request failed with status ${res.status}`);
   }
+  // A 200 that is not JSON (an edge error page) would otherwise become {} and crash the screen that reads it.
+  if (data === null) throw new Error('The server sent an unreadable response. Reload the page and try again.');
   return data;
 }
 

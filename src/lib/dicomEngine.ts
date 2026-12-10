@@ -24,17 +24,22 @@ export interface DicomTagEntry {
 }
 
 export interface DicomSliceData {
-  instanceNumber: number;
-  sliceLocationMm: number;
+  /** null when the file carries no InstanceNumber (0020,0013). */
+  instanceNumber: number | null;
+  /** null when the file carries no SliceLocation (0020,1041). */
+  sliceLocationMm: number | null;
   rows: number;
   cols: number;
+  /** [row, column] spacing in mm. [1, 1] (so lengths are pixels) when `calibrated` is false. */
   pixelSpacingMm: [number, number];
+  /** True only when the file carries a valid PixelSpacing (0028,0030). */
+  calibrated: boolean;
   rescaleSlope: number;
   rescaleIntercept: number;
   defaultWindowCenter: number;
   defaultWindowWidth: number;
   photometricInterpretation: 'MONOCHROME2' | 'MONOCHROME1';
-  pixelData: Int16Array;
+  pixelData: Int16Array | Uint16Array;
   tags: DicomTagEntry[];
 }
 
@@ -42,15 +47,24 @@ export interface DicomSeriesVolume {
   seriesId: string;
   studyDescription: string;
   seriesDescription: string;
-  modality: 'CT' | 'MR' | 'PT';
+  /** The DICOM Modality string as recorded in the file, or 'Not recorded'. */
+  modality: string;
   patientName: string;
-  patientId: string;
+  /** null when the file carries no PatientID. */
+  patientId: string | null;
   studyDate: string;
   institution: string;
   isUploadedDicom: boolean;
+  /** True only when every slice carries a valid PixelSpacing. */
+  calibrated: boolean;
   defaultWindowCenter: number;
   defaultWindowWidth: number;
   slices: DicomSliceData[];
+}
+
+/** Pixel values are Hounsfield Units only for CT; every other modality is shown as signal intensity. */
+export function intensityUnit(modality: string): 'HU' | 'SI' {
+  return modality === 'CT' ? 'HU' : 'SI';
 }
 
 /**
@@ -131,7 +145,7 @@ export function sampleLineMeanHu(
 }
 
 /**
- * Renders a DICOM slice Int16Array into an RGBA Uint8ClampedArray buffer
+ * Renders a DICOM slice (signed or unsigned 16-bit samples) into an RGBA Uint8ClampedArray buffer
  * suitable for HTML5 Canvas ImageData.
  */
 export function renderSliceToRgba(
@@ -177,32 +191,34 @@ function parseFirstFloat(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function parsePixelSpacing(raw: string | undefined): [number, number] {
-  if (!raw) return [0.75, 0.75];
-  const parts = raw.split('\\').map((p) => Number.parseFloat(p.trim()));
-  const row = Number.isFinite(parts[0]) && parts[0] > 0 ? parts[0] : 0.75;
-  const col = Number.isFinite(parts[1]) && parts[1] > 0 ? parts[1] : row;
-  return [row, col];
+// null when PixelSpacing is absent or malformed: a length measured without it is not a millimetre value.
+function parsePixelSpacing(raw: string | undefined): [number, number] | null {
+  if (!raw) return null;
+  const [row, col] = raw.split('\\').map((p) => Number.parseFloat(p.trim()));
+  return Number.isFinite(row) && row > 0 && Number.isFinite(col) && col > 0 ? [row, col] : null;
+}
+
+const NOT_RECORDED = 'Not recorded';
+
+export interface ParsedDicomFile {
+  slice: DicomSliceData;
+  studyDescription: string;
+  seriesDescription: string;
+  modality: string;
+  patientName: string;
+  patientId: string | null;
+  /** SeriesInstanceUID (0020,000E), truncated like the server does; null when absent. */
+  seriesUid: string | null;
+  studyDate: string;
+  institution: string;
 }
 
 /**
  * Parses a real DICOM Part 10 binary buffer (.dcm) using dicom-parser.
- * Supports uncompressed 8-bit and 16-bit signed/unsigned pixel arrays.
+ * Supports uncompressed single-frame, single-sample (greyscale) 8-bit and 16-bit signed/unsigned
+ * pixel arrays in Little Endian transfer syntaxes. Anything else is rejected rather than decoded to garbage.
  */
-export function parseDicomPart10Buffer(
-  buffer: ArrayBuffer,
-  fileName: string,
-  fallbackIndex = 1,
-): {
-  slice: DicomSliceData;
-  studyDescription: string;
-  seriesDescription: string;
-  modality: 'CT' | 'MR' | 'PT';
-  patientName: string;
-  patientId: string;
-  studyDate: string;
-  institution: string;
-} {
+export function parseDicomPart10Buffer(buffer: ArrayBuffer, fileName: string): ParsedDicomFile {
   const byteArray = new Uint8Array(buffer);
   if (byteArray.length < 132) {
     throw new Error(`File "${fileName}" is too small to be a valid DICOM Part 10 dataset.`);
@@ -234,53 +250,81 @@ export function parseDicomPart10Buffer(
     );
   }
 
-  const bitsAllocated = dataSet.uint16('x00280100') || 16;
-  const pixelRepresentation = dataSet.uint16('x00280103') || 0;
+  // The decoder below reads little-endian samples, so Explicit VR Big Endian would decode to noise.
+  if ((dataSet.string('x00020010') || '').trim() === '1.2.840.10008.1.2.2') {
+    throw new Error(
+      `DICOM file "${fileName}" uses Explicit VR Big Endian, which is not supported. Export as uncompressed Explicit/Implicit VR Little Endian DICOM.`,
+    );
+  }
+
+  const frames = Number.parseInt(dataSet.string('x00280008') || '', 10);
+  if (frames > 1) {
+    throw new Error(`Multi-frame DICOM files are not supported. Upload single-frame slices. File: "${fileName}".`);
+  }
+
   const samplesPerPixel = dataSet.uint16('x00280002') || 1;
+  if (samplesPerPixel !== 1) {
+    throw new Error(
+      `DICOM file "${fileName}" has ${samplesPerPixel} samples per pixel. Only single-sample greyscale (MONOCHROME1/MONOCHROME2) images are supported.`,
+    );
+  }
+
+  const photoRaw = (dataSet.string('x00280004') || 'MONOCHROME2').trim();
+  if (photoRaw !== 'MONOCHROME1' && photoRaw !== 'MONOCHROME2') {
+    throw new Error(
+      `DICOM file "${fileName}" uses PhotometricInterpretation ${photoRaw}. Only MONOCHROME1 and MONOCHROME2 images are supported.`,
+    );
+  }
+  const photometricInterpretation = photoRaw;
+
+  const bitsAllocated = dataSet.uint16('x00280100') || 16;
+  if (bitsAllocated !== 8 && bitsAllocated !== 16) {
+    throw new Error(`DICOM file "${fileName}" stores ${bitsAllocated} bits per sample. Only 8-bit and 16-bit images are supported.`);
+  }
+
+  const expectedCount = rows * cols;
+  if (pixelElement.length < expectedCount * (bitsAllocated / 8)) {
+    throw new Error(`DICOM file "${fileName}" is truncated: its PixelData is shorter than Rows x Columns requires.`);
+  }
+
+  const signed = (dataSet.uint16('x00280103') || 0) === 1;
   const rescaleIntercept = parseFirstFloat(dataSet.string('x00281052'), 0);
   const rescaleSlope = parseFirstFloat(dataSet.string('x00281053'), 1);
   const defaultWindowCenter = parseFirstFloat(dataSet.string('x00281050'), 40);
   const defaultWindowWidth = parseFirstFloat(dataSet.string('x00281051'), 400);
-  const pixelSpacingMm = parsePixelSpacing(dataSet.string('x00280030'));
-  const instanceNumber =
-    Number.parseInt(dataSet.string('x00200013') || '', 10) || fallbackIndex;
-  const sliceLocationMm = parseFirstFloat(dataSet.string('x00201041'), fallbackIndex * 2.5);
-  const photoRaw = (dataSet.string('x00280004') || 'MONOCHROME2').trim();
-  const photometricInterpretation =
-    photoRaw === 'MONOCHROME1' ? 'MONOCHROME1' : 'MONOCHROME2';
+  const spacing = parsePixelSpacing(dataSet.string('x00280030'));
+  const calibrated = spacing !== null;
+  const pixelSpacingMm: [number, number] = spacing ?? [1, 1];
+  const instanceParsed = Number.parseInt(dataSet.string('x00200013') || '', 10);
+  const instanceNumber = Number.isFinite(instanceParsed) ? instanceParsed : null;
+  const locationParsed = Number.parseFloat((dataSet.string('x00201041') || '').split('\\')[0]);
+  const sliceLocationMm = Number.isFinite(locationParsed) ? locationParsed : null;
 
-  const expectedCount = rows * cols;
-  const pixelData = new Int16Array(expectedCount);
+  // Unsigned 16-bit data must stay unsigned: forcing it into Int16 saturates everything above 32767.
+  let pixelData: Int16Array | Uint16Array;
   const offset = byteArray.byteOffset + pixelElement.dataOffset;
-
   if (bitsAllocated === 16) {
-    const view = new DataView(byteArray.buffer, offset, Math.min(pixelElement.length, expectedCount * 2 * samplesPerPixel));
+    const view = new DataView(byteArray.buffer, offset, expectedCount * 2);
+    pixelData = signed ? new Int16Array(expectedCount) : new Uint16Array(expectedCount);
     for (let i = 0; i < expectedCount; i++) {
-      const bytePos = i * 2 * samplesPerPixel;
-      if (bytePos + 1 >= view.byteLength) break;
-      const sample =
-        pixelRepresentation === 1
-          ? view.getInt16(bytePos, true)
-          : view.getUint16(bytePos, true);
-      pixelData[i] = Math.max(-32768, Math.min(32767, sample));
+      pixelData[i] = signed ? view.getInt16(i * 2, true) : view.getUint16(i * 2, true);
     }
   } else {
+    pixelData = new Int16Array(expectedCount);
     for (let i = 0; i < expectedCount; i++) {
-      const pos = offset + i * samplesPerPixel;
-      if (pos >= byteArray.length) break;
-      pixelData[i] = byteArray[pos];
+      const sample = byteArray[pixelElement.dataOffset + i];
+      pixelData[i] = signed ? (sample << 24) >> 24 : sample;
     }
   }
 
-  const modalityRaw = (dataSet.string('x00080060') || 'CT').trim().toUpperCase();
-  const modality: 'CT' | 'MR' | 'PT' =
-    modalityRaw === 'MR' ? 'MR' : modalityRaw === 'PT' ? 'PT' : 'CT';
+  const modality = (dataSet.string('x00080060') || '').trim().toUpperCase() || NOT_RECORDED;
   const patientName = deIdentifyPatientName(dataSet.string('x00100010') || '');
-  const patientId = (dataSet.string('x00100020') || 'UPLOADED-DCM').trim();
-  const studyDate = (dataSet.string('x00080020') || '20261118').trim();
-  const studyDescription = (dataSet.string('x00081030') || `Uploaded DICOM (${fileName})`).trim();
-  const seriesDescription = (dataSet.string('x0008103e') || 'Uploaded Clinical Series').trim();
-  const institution = (dataSet.string('x00080080') || 'External PACS Import').trim();
+  const patientId = (dataSet.string('x00100020') || '').trim() || null;
+  const seriesUid = (dataSet.string('x0020000e') || '').trim().slice(0, 128) || null;
+  const studyDate = (dataSet.string('x00080020') || '').trim() || NOT_RECORDED;
+  const studyDescription = (dataSet.string('x00081030') || '').trim() || NOT_RECORDED;
+  const seriesDescription = (dataSet.string('x0008103e') || '').trim() || NOT_RECORDED;
+  const institution = (dataSet.string('x00080080') || '').trim() || NOT_RECORDED;
 
   const tags: DicomTagEntry[] = [
     { tag: '(0008,0060)', name: 'Modality', value: modality },
@@ -288,11 +332,15 @@ export function parseDicomPart10Buffer(
     { tag: '(0008,1030)', name: 'StudyDescription', value: studyDescription },
     { tag: '(0008,103E)', name: 'SeriesDescription', value: seriesDescription },
     { tag: '(0010,0010)', name: 'PatientName', value: patientName },
-    { tag: '(0010,0020)', name: 'PatientID', value: patientId },
-    { tag: '(0020,0013)', name: 'InstanceNumber', value: String(instanceNumber) },
-    { tag: '(0020,1041)', name: 'SliceLocation', value: `${sliceLocationMm.toFixed(1)} mm` },
+    { tag: '(0010,0020)', name: 'PatientID', value: patientId ?? NOT_RECORDED },
+    { tag: '(0020,0013)', name: 'InstanceNumber', value: instanceNumber === null ? NOT_RECORDED : String(instanceNumber) },
+    { tag: '(0020,1041)', name: 'SliceLocation', value: sliceLocationMm === null ? NOT_RECORDED : `${sliceLocationMm.toFixed(1)} mm` },
     { tag: '(0028,0010)', name: 'Rows × Columns', value: `${rows} × ${cols}` },
-    { tag: '(0028,0030)', name: 'PixelSpacing', value: `${pixelSpacingMm[0]} \\ ${pixelSpacingMm[1]} mm` },
+    {
+      tag: '(0028,0030)',
+      name: 'PixelSpacing',
+      value: calibrated ? `${pixelSpacingMm[0]} \\ ${pixelSpacingMm[1]} mm` : `${NOT_RECORDED} (uncalibrated, lengths in px)`,
+    },
     { tag: '(0028,1050)', name: 'WindowCenter', value: String(defaultWindowCenter) },
     { tag: '(0028,1051)', name: 'WindowWidth', value: String(defaultWindowWidth) },
     { tag: '(0028,1052)', name: 'RescaleIntercept', value: String(rescaleIntercept) },
@@ -306,6 +354,7 @@ export function parseDicomPart10Buffer(
       rows,
       cols,
       pixelSpacingMm,
+      calibrated,
       rescaleSlope,
       rescaleIntercept,
       defaultWindowCenter,
@@ -319,6 +368,7 @@ export function parseDicomPart10Buffer(
     modality,
     patientName,
     patientId,
+    seriesUid,
     studyDate,
     institution,
   };
@@ -603,6 +653,7 @@ export function buildPreloadedDicomVolume(
       rows: size,
       cols: size,
       pixelSpacingMm: spec.pixelSpacingMm,
+      calibrated: true,
       rescaleSlope: 1,
       rescaleIntercept: 0,
       defaultWindowCenter: spec.defaultWindowCenter,
@@ -638,6 +689,7 @@ export function buildPreloadedDicomVolume(
     studyDate: isPriorBaseline ? '2026-08-14' : '2026-11-14',
     institution: 'OncoBoard Regional Cancer Center PACS',
     isUploadedDicom: false,
+    calibrated: true,
     defaultWindowCenter: spec.defaultWindowCenter,
     defaultWindowWidth: spec.defaultWindowWidth,
     slices,

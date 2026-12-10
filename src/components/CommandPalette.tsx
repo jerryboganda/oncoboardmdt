@@ -41,6 +41,8 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const keyNavRef = useRef(false);
 
   const allItems = useMemo(
     () => buildCommandItems(cases, meetings, theme).filter(({ action }) => {
@@ -59,6 +61,18 @@ export function CommandPalette({
     [allItems, query],
   );
 
+  const grouped = useMemo(() => {
+    const map = new Map<CommandCategory, typeof filtered>();
+    for (const cat of CATEGORY_ORDER) {
+      const subset = filtered.filter((item) => item.category === cat);
+      if (subset.length > 0) map.set(cat, subset);
+    }
+    return map;
+  }, [filtered]);
+
+  // One flat list in display order drives the index, arrow keys and Enter.
+  const ordered = useMemo(() => Array.from(grouped.values()).flat(), [grouped]);
+
   useEffect(() => {
     setSelectedIndex(0);
   }, [query, open]);
@@ -68,11 +82,23 @@ export function CommandPalette({
       setQuery('');
       return;
     }
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
     }, 30);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      const active = document.activeElement;
+      const focusLost = !active || active === document.body || panelRef.current?.contains(active);
+      if (focusLost && opener?.isConnected) opener.focus();
+    };
   }, [open]);
+
+  useEffect(() => {
+    if (!keyNavRef.current) return;
+    keyNavRef.current = false;
+    document.getElementById(`command-option-${selectedIndex}`)?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
 
   useEffect(() => {
     if (!open) return;
@@ -82,30 +108,41 @@ export function CommandPalette({
         onClose();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex((prev) => (filtered.length === 0 ? 0 : (prev + 1) % filtered.length));
+        keyNavRef.current = true;
+        setSelectedIndex((prev) => (ordered.length === 0 ? 0 : (prev + 1) % ordered.length));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        keyNavRef.current = true;
         setSelectedIndex((prev) =>
-          filtered.length === 0 ? 0 : (prev - 1 + filtered.length) % filtered.length,
+          ordered.length === 0 ? 0 : (prev - 1 + ordered.length) % ordered.length,
         );
-      } else if (e.key === 'Enter' && filtered[selectedIndex]) {
+      } else if (e.key === 'Enter' && ordered[selectedIndex]) {
+        // A focused button/link handles its own Enter; only the search field (or the body) runs the selection.
+        const target = e.target;
+        if (target instanceof HTMLElement && target !== inputRef.current && target.closest('button, a[href]')) return;
         e.preventDefault();
-        onExecute(filtered[selectedIndex].action);
+        onExecute(ordered[selectedIndex].action);
         onClose();
+      } else if (e.key === 'Tab') {
+        const panel = panelRef.current;
+        const items = Array.from(
+          panel?.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled]):not([tabindex="-1"])') ?? [],
+        );
+        if (!panel || items.length === 0) return;
+        const active = document.activeElement;
+        const outside = !active || !panel.contains(active);
+        if (e.shiftKey && (outside || active === items[0])) {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        } else if (!e.shiftKey && (outside || active === items[items.length - 1])) {
+          e.preventDefault();
+          items[0].focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, filtered, selectedIndex, onExecute, onClose]);
-
-  const grouped = useMemo(() => {
-    const map = new Map<CommandCategory, typeof filtered>();
-    for (const cat of CATEGORY_ORDER) {
-      const subset = filtered.filter((item) => item.category === cat);
-      if (subset.length > 0) map.set(cat, subset);
-    }
-    return map;
-  }, [filtered]);
+  }, [open, ordered, selectedIndex, onExecute, onClose]);
 
   return (
     <AnimatePresence>
@@ -124,6 +161,7 @@ export function CommandPalette({
           className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-slate-950/60 backdrop-blur-[2px]"
         >
           <motion.div
+            ref={panelRef}
             data-testid="command-palette-dialog"
             initial={{ opacity: 0, scale: 0.96, y: -8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -141,6 +179,11 @@ export function CommandPalette({
                 ref={inputRef}
                 id="command-palette-input"
                 type="text"
+                role="combobox"
+                aria-expanded={ordered.length > 0}
+                aria-controls="command-palette-listbox"
+                aria-autocomplete="list"
+                aria-activedescendant={ordered.length > 0 ? `command-option-${selectedIndex}` : undefined}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Jump to MRN, diagnosis, mutation (e.g. EGFR, IDH1), organ board, or action..."
@@ -157,7 +200,12 @@ export function CommandPalette({
             </div>
 
             {/* Results List */}
-            <div className="max-h-[56vh] overflow-y-auto py-2">
+            <div
+              id="command-palette-listbox"
+              role={ordered.length > 0 ? 'listbox' : undefined}
+              aria-label="Command results"
+              className="max-h-[56vh] overflow-y-auto py-2"
+            >
               {filtered.length === 0 ? (
                 <div className="px-6 py-10 text-center space-y-1">
                   <p className="text-sm font-medium text-ink">
@@ -169,13 +217,13 @@ export function CommandPalette({
                 </div>
               ) : (
                 Array.from(grouped.entries()).map(([category, items]) => (
-                  <div key={category} className="mb-2 last:mb-0">
-                    <p className="px-4 py-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <div key={category} role="group" aria-label={category} className="mb-2 last:mb-0">
+                    <p aria-hidden="true" className="px-4 py-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       {category}
                     </p>
                     <div>
                       {items.map((item) => {
-                        const globalIdx = filtered.findIndex((f) => f.id === item.id);
+                        const globalIdx = ordered.indexOf(item);
                         const isSelected = globalIdx === selectedIndex;
                         const boardTheme = item.boardColor
                           ? getOrganBoardTheme(item.boardColor)
@@ -184,7 +232,11 @@ export function CommandPalette({
                         return (
                           <button
                             key={item.id}
+                            id={`command-option-${globalIdx}`}
                             type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            tabIndex={-1}
                             onMouseEnter={() => setSelectedIndex(globalIdx)}
                             onClick={() => {
                               onExecute(item.action);

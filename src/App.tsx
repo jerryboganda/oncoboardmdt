@@ -239,7 +239,8 @@ function OncoBoardShell() {
   };
 
   const handleMeetingUpdated = (updated: MdtMeeting) => {
-    setMeetings((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    // A slow response must not overwrite a newer meeting that a live update already delivered.
+    setMeetings((prev) => prev.map((m) => (m.id === updated.id && updated.revision >= m.revision ? updated : m)));
   };
 
   const handleExecuteCommand = useCallback(
@@ -287,7 +288,7 @@ function OncoBoardShell() {
   const activeCaseForBreadcrumb = openCaseId ? cases.find((c) => c.id === openCaseId) : null;
 
   let breadcrumbParent = 'OncoBoard MDT';
-  let breadcrumbCurrent = 'Multi-Organ Case Registry';
+  let breadcrumbCurrent = 'Case Registry';
   let activeBoardAccent: BoardColorKey | null = selectedOrgan !== 'All' ? selectedOrgan : null;
 
   if (openCaseId && activeCaseForBreadcrumb) {
@@ -300,11 +301,11 @@ function OncoBoardShell() {
       selectedOrgan === 'All' ? 'Clinical Analytics' : `Clinical Analytics · ${selectedOrgan} Board`;
   } else if (activeSection === 'meetings') {
     breadcrumbParent = 'Coordination';
-    breadcrumbCurrent = 'Tumour Board Schedule';
+    breadcrumbCurrent = 'Board Schedule';
     activeBoardAccent = 'Multi-Organ';
   } else if (activeSection === 'live-board') {
     breadcrumbParent = 'Live Session';
-    breadcrumbCurrent = activeMeeting?.title ?? 'Live Tumour Board Room';
+    breadcrumbCurrent = activeMeeting?.title ?? 'Live Board Room';
     activeBoardAccent = activeMeeting?.organBoard ?? 'Multi-Organ';
   } else if (activeSection === 'clinicians') {
     breadcrumbParent = 'Administration';
@@ -312,7 +313,7 @@ function OncoBoardShell() {
     activeBoardAccent = null;
   } else if (activeSection === 'audit') {
     breadcrumbParent = 'Governance';
-    breadcrumbCurrent = 'Audit Trail & MySQL Architecture';
+    breadcrumbCurrent = 'Audit & Database';
     activeBoardAccent = null;
   } else if (selectedOrgan !== 'All') {
     breadcrumbParent = 'Case Registry';
@@ -411,6 +412,7 @@ function OncoBoardShell() {
                   onOpenCase={handleOpenCase}
                   onEnterLiveMeeting={handleEnterLiveMeeting}
                   onOpenNewCase={canCreate ? () => setNewCaseOpen(true) : undefined}
+                  onOpenSchedule={() => handleSelectSection('meetings')}
                   loading={loading}
                 />
               ) : activeSection === 'analytics' ? (
@@ -441,6 +443,7 @@ function OncoBoardShell() {
                   onMeetingArchived={handleMeetingArchived}
                   onMeetingRestored={handleMeetingRestored}
                   onEnterLiveRoom={handleEnterLiveMeeting}
+                  loading={loading}
                 />
               ) : activeSection === 'live-board' && activeMeeting ? (
                 <LiveBoardRoom
@@ -454,6 +457,21 @@ function OncoBoardShell() {
                   onMeetingUpdated={handleMeetingUpdated}
                   onOpenFullDossier={handleOpenCase}
                 />
+              ) : activeSection === 'live-board' ? (
+                <section aria-label="Live Board Room" className="mx-4 mt-6 rounded-lg bg-panel border border-hairline py-12 px-6 text-center">
+                  {loading ? (
+                    <div className="animate-pulse space-y-3 flex flex-col items-center" aria-busy="true">
+                      <div className="h-4 w-48 bg-slate-200 dark:bg-slate-800 rounded" />
+                      <div className="h-4 w-72 max-w-full bg-slate-200 dark:bg-slate-800 rounded" />
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-sm font-medium text-ink">No board meeting available</p>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Schedule a tumour board in Board Schedule to open its live room.</p>
+                      <button type="button" className={`mt-4 ${SECONDARY_BUTTON}`} onClick={() => handleSelectSection('meetings')}>Open Board Schedule</button>
+                    </>
+                  )}
+                </section>
               ) : (
                 activeSection === 'audit' && auditAllowed ? <AuditAndInfraView showSystem={Boolean(activeClinician?.isAccessAdmin)} /> : null
               )}
@@ -488,9 +506,11 @@ function OncoBoardShell() {
           setActiveSection(clinician.isAccessAdmin && !clinician.mustChangePassword ? 'clinicians'
             : clinician.accessApproved && clinician.isChair && !clinician.mustChangePassword ? 'meetings' : 'registry');
           setBootError(null);
-          loadWorkspace(clinician).catch((err) =>
-            setBootError(err instanceof Error ? err.message : 'Unable to load the clinical workspace.'),
-          );
+          // Without this the empty registry text shows for the several seconds the first load takes.
+          setLoading(true);
+          loadWorkspace(clinician)
+            .catch((err) => setBootError(err instanceof Error ? err.message : 'Unable to load the clinical workspace.'))
+            .finally(() => setLoading(false));
         }}
       />
 

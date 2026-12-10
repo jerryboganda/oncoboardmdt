@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS clinicians (
   institution VARCHAR(160) NOT NULL,
   is_chair TINYINT(1) NOT NULL DEFAULT 0,
   disabled_at VARCHAR(40) NULL,
+  access_json TEXT NULL,
+  must_change_password TINYINT(1) NOT NULL DEFAULT 0,
   created_at VARCHAR(40) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -39,6 +41,10 @@ CREATE TABLE IF NOT EXISTS patient_cases (
   dicom_preset VARCHAR(48) NOT NULL,
   baseline_sum_mm DOUBLE NOT NULL DEFAULT 0,
   consensus_json MEDIUMTEXT NULL,
+  referrals_json TEXT NULL,
+  signoff_json LONGTEXT NULL,
+  contributions_json LONGTEXT NULL,
+  draft_json LONGTEXT NULL,
   archived_at VARCHAR(40) NULL,
   created_at VARCHAR(40) NOT NULL,
   updated_at VARCHAR(40) NOT NULL,
@@ -62,6 +68,7 @@ CREATE TABLE IF NOT EXISTS imaging_annotations (
   author_name VARCHAR(160) NOT NULL,
   author_specialty VARCHAR(80) NOT NULL,
   created_at VARCHAR(40) NOT NULL,
+  author_id VARCHAR(64) NULL,
   INDEX idx_annot_case (case_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -75,6 +82,8 @@ CREATE TABLE IF NOT EXISTS mdt_meetings (
   room_status VARCHAR(24) NOT NULL,
   agenda_json MEDIUMTEXT NOT NULL,
   active_case_id VARCHAR(64) NULL,
+  assignments_json TEXT NULL,
+  revision INT NOT NULL DEFAULT 0,
   archived_at VARCHAR(40) NULL,
   created_at VARCHAR(40) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -91,6 +100,20 @@ CREATE TABLE IF NOT EXISTS consensus_votes (
   created_at VARCHAR(40) NOT NULL,
   UNIQUE KEY uniq_vote_case_clinician (case_id, clinician_id),
   INDEX idx_votes_case (case_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One vote per clinician per case per meeting.
+CREATE TABLE IF NOT EXISTS meeting_case_votes (
+  id VARCHAR(64) PRIMARY KEY,
+  case_id VARCHAR(64) NOT NULL,
+  meeting_id VARCHAR(64) NOT NULL,
+  clinician_id VARCHAR(64) NOT NULL,
+  clinician_name VARCHAR(160) NOT NULL,
+  specialty VARCHAR(80) NOT NULL,
+  option_label VARCHAR(160) NOT NULL,
+  rationale TEXT NOT NULL,
+  created_at VARCHAR(40) NOT NULL,
+  UNIQUE KEY uniq_meeting_vote (case_id, meeting_id, clinician_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS case_messages (
@@ -116,6 +139,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   resource_id VARCHAR(64) NOT NULL,
   detail TEXT NOT NULL,
   created_at VARCHAR(40) NOT NULL,
+  clinician_boards_json TEXT NULL,
   INDEX idx_audit_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

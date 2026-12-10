@@ -87,10 +87,19 @@ export function isLocked(key: string): boolean {
   return entry.count >= LOCKOUT_MAX;
 }
 
+// Unknown emails otherwise answer faster than wrong passwords, which tells a caller which accounts exist.
+let timingDecoy: string | undefined;
+export function burnPasswordCheck(password: string): void {
+  timingDecoy ??= hashPassword(crypto.randomBytes(8).toString('hex'));
+  verifyPassword(password, timingDecoy);
+}
+
 export function recordFailure(key: string): void {
   const now = Date.now();
-  if (failures.size > 5000) {
+  if (failures.size >= 5000) {
     for (const [k, v] of failures) if (now > v.resetAt) failures.delete(k);
+    // Still full of live entries: drop the oldest so the map can never grow without bound.
+    if (failures.size >= 5000) failures.delete(failures.keys().next().value as string);
   }
   const entry = failures.get(key);
   if (!entry || now > entry.resetAt) {

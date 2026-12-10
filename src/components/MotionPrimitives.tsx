@@ -84,7 +84,7 @@ export function AnimatedNumber({
 
   const formatted =
     decimals > 0
-      ? Number(displayValue.toFixed(decimals)).toString()
+      ? displayValue.toFixed(decimals)
       : String(Math.round(displayValue));
 
   return (
@@ -138,32 +138,81 @@ interface SpringModalProps {
   onClose: () => void;
   labelledBy: string;
   maxWidthClass?: string;
+  /** When false, Esc and backdrop click no longer close the modal (explicit button only). */
+  dismissible?: boolean;
   children: ReactNode;
 }
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function SpringModal({
   open,
   onClose,
   labelledBy,
   maxWidthClass = 'max-w-2xl',
+  dismissible = true,
   children,
 }: SpringModalProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // Focus management: remember the opener, move focus into the panel, restore on close.
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const panel = panelRef.current;
+    if (panel && !panel.contains(document.activeElement)) {
+      (panel.querySelector<HTMLElement>(FOCUSABLE) ?? panel).focus();
+    }
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (!dismissible) return;
         e.preventDefault();
         onClose();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const active = document.activeElement;
+      const owner = active?.closest('[aria-modal="true"]');
+      if (owner && owner !== rootRef.current) return; // a newer modal is on top
+      const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => el.getClientRects().length > 0,
+      );
+      if (items.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const outside = !active || !panel.contains(active);
+      if (e.shiftKey && (outside || active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (outside || active === last)) {
+        e.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, dismissible]);
 
   return (
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={rootRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby={labelledBy}
@@ -172,16 +221,18 @@ export function SpringModal({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) onClose();
+            if (dismissible && e.target === e.currentTarget) onClose();
           }}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
         >
           <motion.div
+            ref={panelRef}
+            tabIndex={-1}
             initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 6 }}
             transition={CLINICAL_SPRING}
-            className={`w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-lg bg-panel border border-hairline shadow-2xl`}
+            className={`w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-lg bg-panel border border-hairline shadow-2xl outline-none`}
           >
             {children}
           </motion.div>

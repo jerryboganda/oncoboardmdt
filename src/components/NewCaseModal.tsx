@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { FORM_CONTROL, FORM_LABEL, isSpecialist } from '../lib/access';
 import { X } from 'lucide-react';
 import { deriveStageGroup } from '../lib/clinicalRules';
@@ -20,25 +20,53 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
   const { pushToast } = useToast();
   const [mrn, setMrn] = useState('');
   const [patientInitials, setPatientInitials] = useState('');
-  const [age, setAge] = useState('62');
+  const [age, setAge] = useState('');
   const [sex, setSex] = useState<'Female' | 'Male' | 'Other'>('Female');
   const [organBoard, setOrganBoard] = useState<OrganBoard | ''>('');
   const [leadClinicianId, setLeadClinicianId] = useState('');
   const [primaryDiagnosis, setPrimaryDiagnosis] = useState('');
   const [histology, setHistology] = useState('');
-  const [tnmT, setTnmT] = useState('T2b');
-  const [tnmN, setTnmN] = useState('N1');
-  const [tnmM, setTnmM] = useState('M0');
-  const [ecog, setEcog] = useState('1');
+  const [tnmT, setTnmT] = useState('');
+  const [tnmN, setTnmN] = useState('');
+  const [tnmM, setTnmM] = useState('');
+  const [stageGroupInput, setStageGroupInput] = useState('');
+  const [ecog, setEcog] = useState('');
   const [urgency, setUrgency] = useState<CaseUrgency>('Priority');
-  const [baselineSumMm, setBaselineSumMm] = useState('34');
+  const [baselineSumMm, setBaselineSumMm] = useState('');
   const [clinicalSummary, setClinicalSummary] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const estimatedStage = deriveStageGroup(tnmT, tnmN, tnmM);
   const board = boards.find((item) => item === organBoard) ?? boards[0];
   const boardToken = getOrganBoardTheme(board ?? 'Multi-Organ');
+  // The AJCC lung group is only derived for Thoracic; every other board records the group as typed.
+  const isThoracic = board === 'Thoracic';
+  const estimatedStage = board ? deriveStageGroup(tnmT, tnmN, tnmM, board) : 'Not staged';
+
+  const resetForm = () => {
+    setMrn('');
+    setPatientInitials('');
+    setAge('');
+    setSex('Female');
+    setOrganBoard('');
+    setLeadClinicianId('');
+    setPrimaryDiagnosis('');
+    setHistology('');
+    setTnmT('');
+    setTnmN('');
+    setTnmM('');
+    setStageGroupInput('');
+    setEcog('');
+    setUrgency('Priority');
+    setBaselineSumMm('');
+    setClinicalSummary('');
+    setError(null);
+  };
+
+  // Cancel, Esc, the close button and a successful save all end up here: nothing typed survives a closed modal.
+  useEffect(() => {
+    if (!open) resetForm();
+  }, [open]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -49,9 +77,30 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
       return;
     }
 
+    if (!/^(?:\p{L}\.?){1,4}$/u.test(patientInitials.trim())) {
+      setError('Enter patient initials only (for example M.R.), never a full name.');
+      return;
+    }
+
     const parsedAge = Number(age);
-    if (!Number.isFinite(parsedAge) || parsedAge < 1 || parsedAge > 120) {
-      setError('Patient age must be a valid number between 1 and 120.');
+    if (age.trim() === '' || !Number.isInteger(parsedAge) || parsedAge < 1 || parsedAge > 120) {
+      setError('Patient age must be a whole number between 1 and 120.');
+      return;
+    }
+
+    if (!tnmT.trim() || !tnmN.trim() || !tnmM.trim()) {
+      setError('Enter the T, N and M categories (for example T2b, N1, M0).');
+      return;
+    }
+
+    if (ecog === '') {
+      setError('Select an ECOG performance status from 0 to 4.');
+      return;
+    }
+
+    const parsedBaseline = Number(baselineSumMm);
+    if (baselineSumMm.trim() === '' || !Number.isFinite(parsedBaseline) || parsedBaseline <= 0 || parsedBaseline > 2000) {
+      setError('Baseline target-lesion sum must be a number above 0 and up to 2000 mm.');
       return;
     }
 
@@ -70,11 +119,11 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
         tnmT: tnmT.trim(),
         tnmN: tnmN.trim(),
         tnmM: tnmM.trim(),
-        stageGroup: estimatedStage,
+        stageGroup: isThoracic ? estimatedStage : stageGroupInput.trim() || 'Not staged',
         ecog: Number(ecog),
         urgency,
         clinicalSummary: clinicalSummary.trim(),
-        baselineSumMm: Number(baselineSumMm) || 34,
+        baselineSumMm: parsedBaseline,
       });
       onCreated(patientCase);
       pushToast({
@@ -83,11 +132,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
         variant: 'success',
         organBoard: patientCase.organBoard,
       });
-      setMrn('');
-      setPatientInitials('');
-      setPrimaryDiagnosis('');
-      setHistology('');
-      setClinicalSummary('');
+      resetForm();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to register patient case.');
@@ -112,7 +157,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
               </h2>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              De-identified patient intake record persisted directly to SQL registry ({organBoard} Oncology).
+              De-identified patient intake record persisted directly to SQL registry ({board ?? 'Multi-Organ'} Oncology).
             </p>
           </div>
           <button
@@ -121,11 +166,11 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
             aria-label="Close new case modal"
             className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="p-6 space-y-4">
           <div>
             <label htmlFor="case-lead" className={FORM_LABEL}>Case Lead *</label>
             <select id="case-lead" value={leadClinicianId} onChange={(event) => setLeadClinicianId(event.target.value)} className={FORM_CONTROL} required>
@@ -154,6 +199,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
                 type="text"
                 value={mrn}
                 onChange={(e) => setMrn(e.target.value)}
+                maxLength={64}
                 placeholder="e.g. ONC-2026-4290"
                 className="w-full px-3 py-2 rounded-md text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               />
@@ -167,6 +213,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
                 type="text"
                 value={patientInitials}
                 onChange={(e) => setPatientInitials(e.target.value)}
+                maxLength={16}
                 placeholder="J.M."
                 className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               />
@@ -261,46 +308,52 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 items-end">
+          <div className="grid grid-cols-2 sm:grid-cols-7 gap-3 items-end">
             <div>
               <label htmlFor="intake-t" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                T Stage
+                T Stage *
               </label>
               <input
                 id="intake-t"
                 type="text"
                 value={tnmT}
                 onChange={(e) => setTnmT(e.target.value)}
+                maxLength={16}
+                placeholder="T2b"
                 className="w-full px-2.5 py-2 rounded-md text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               />
             </div>
             <div>
               <label htmlFor="intake-n" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                N Stage
+                N Stage *
               </label>
               <input
                 id="intake-n"
                 type="text"
                 value={tnmN}
                 onChange={(e) => setTnmN(e.target.value)}
+                maxLength={16}
+                placeholder="N1"
                 className="w-full px-2.5 py-2 rounded-md text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               />
             </div>
             <div>
               <label htmlFor="intake-m" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                M Stage
+                M Stage *
               </label>
               <input
                 id="intake-m"
                 type="text"
                 value={tnmM}
                 onChange={(e) => setTnmM(e.target.value)}
+                maxLength={16}
+                placeholder="M0"
                 className="w-full px-2.5 py-2 rounded-md text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               />
             </div>
             <div>
               <label htmlFor="intake-ecog" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                ECOG
+                ECOG *
               </label>
               <select
                 id="intake-ecog"
@@ -308,6 +361,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
                 onChange={(e) => setEcog(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-md text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               >
+                <option value="">Select</option>
                 <option value="0">0</option>
                 <option value="1">1</option>
                 <option value="2">2</option>
@@ -317,7 +371,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
             </div>
             <div>
               <label htmlFor="intake-baseline" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Baseline (mm)
+                Baseline (mm) *
               </label>
               <input
                 id="intake-baseline"
@@ -327,11 +381,30 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
                 className="w-full px-2.5 py-2 rounded-md text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
               />
             </div>
-            <div className="px-2.5 py-2 rounded-md bg-slate-100 dark:bg-slate-800/80 text-center">
-              <span className="block text-[10px] text-slate-500 dark:text-slate-400">AJCC Group</span>
-              <span className="font-mono text-xs font-semibold text-blue-700 dark:text-sky-400">
-                {estimatedStage}
-              </span>
+            <div className="col-span-2">
+              {isThoracic ? (
+                <div className="px-2.5 py-2 rounded-md bg-slate-100 dark:bg-slate-800/80 text-center">
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">AJCC Group (estimate)</span>
+                  <span className="font-mono text-xs font-semibold text-blue-700 dark:text-sky-400">
+                    {estimatedStage}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <label htmlFor="intake-stage" className={FORM_LABEL}>
+                    AJCC Group (optional)
+                  </label>
+                  <input
+                    id="intake-stage"
+                    type="text"
+                    value={stageGroupInput}
+                    onChange={(e) => setStageGroupInput(e.target.value)}
+                    maxLength={32}
+                    placeholder="e.g. Stage IIA"
+                    className={`${FORM_CONTROL} font-mono`}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -344,7 +417,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
               rows={4}
               value={clinicalSummary}
               onChange={(e) => setClinicalSummary(e.target.value)}
-              placeholder="Summarize clinical presentation, prior workup, imaging findings, and the specific multidisciplinary question for the board..."
+              placeholder="Summarise clinical presentation, prior workup, imaging findings, and the specific multidisciplinary question for the board..."
               className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
             />
           </div>

@@ -4,7 +4,7 @@ import { ArchiveRestore, ArrowRight, Calendar, ChevronRight, Radio, Search } fro
 import { filterPatientCases } from '../lib/clinicalRules';
 import { getOrganBoardTheme } from '../lib/organPalette';
 import { api } from '../services/api';
-import { managesBoard } from '../lib/access';
+import { managesBoard, PRIMARY_BUTTON } from '../lib/access';
 import type { Clinician } from '../types';
 import type { CaseStatus, CaseUrgency, MdtMeeting, OrganBoard, PatientCase } from '../types';
 import { AnimatedNumber, SlidingHighlight } from './MotionPrimitives';
@@ -20,6 +20,8 @@ interface DashboardViewProps {
   onOpenCase: (caseId: string) => void;
   onEnterLiveMeeting: (meetingId: string) => void;
   onOpenNewCase?: () => void;
+  /** Opens Board Schedule; the "+N more" link under the upcoming sessions renders only when provided. */
+  onOpenSchedule?: () => void;
   clinician: Clinician | null;
   loading: boolean;
 }
@@ -117,6 +119,7 @@ export function DashboardView({
   onOpenCase,
   onEnterLiveMeeting,
   onOpenNewCase,
+  onOpenSchedule,
   clinician,
   loading,
 }: DashboardViewProps) {
@@ -184,8 +187,14 @@ export function DashboardView({
     return { urgentCount, consensusCount, pendingReview, actionableBiomarkers };
   }, [cases, selectedOrgan]);
 
-  // Completed sessions are history, so only Live and Scheduled ones count as upcoming.
-  const upcomingMeetings = meetings.filter((m) => m.roomStatus !== 'Completed');
+  // Upcoming = any Live session (first) plus Scheduled sessions starting now or later, soonest first.
+  const upcomingMeetings = useMemo(() => {
+    const now = Date.now();
+    const startOf = (m: MdtMeeting) => new Date(m.scheduledStart).getTime();
+    return meetings
+      .filter((m) => m.roomStatus === 'Live' || (m.roomStatus === 'Scheduled' && startOf(m) >= now))
+      .sort((a, b) => Number(b.roomStatus === 'Live') - Number(a.roomStatus === 'Live') || startOf(a) - startOf(b));
+  }, [meetings]);
   const liveMeeting = upcomingMeetings.find((m) => m.roomStatus === 'Live') ?? upcomingMeetings[0] ?? null;
   const liveBoardToken = liveMeeting ? getOrganBoardTheme(liveMeeting.organBoard) : null;
 
@@ -234,6 +243,7 @@ export function DashboardView({
               whileHover={{ y: -1 }}
               whileTap={{ scale: 0.97 }}
               onClick={() => onEnterLiveMeeting(liveMeeting.id)}
+              aria-label={`Enter Live Board Room: ${liveMeeting.title}`}
               className="group inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-slate-900 hover:bg-slate-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <span>Enter Live Board Room</span>
@@ -528,7 +538,7 @@ export function DashboardView({
                     </p>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                       {showArchived
-                        ? 'Archived cases appear here and can be restored by their lead clinician or a board chair.'
+                        ? 'Archived cases appear here and can be restored by an MDT Coordinator for that board.'
                         : 'Reset filters or register a new oncology case for multidisciplinary review.'}
                     </p>
                     <div className="mt-4 flex items-center justify-center gap-3">
@@ -539,18 +549,18 @@ export function DashboardView({
                           onSelectOrgan('All');
                           setUrgencyFilter('All');
                           setStatusFilter('All');
+                          setQueueScope('all');
+                          setRestoreError(null);
                         }}
                         className="px-3.5 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                       >
                         Reset Filters
                       </button>
-                      <button
-                        type="button"
-                        hidden={!onOpenNewCase} onClick={onOpenNewCase}
-                        className="px-3.5 py-2 rounded-md bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors"
-                      >
-                        New Patient Case
-                      </button>
+                      {onOpenNewCase && (
+                        <button type="button" onClick={onOpenNewCase} className={PRIMARY_BUTTON}>
+                          New Patient Case
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -590,6 +600,7 @@ export function DashboardView({
                           <button
                             type="button"
                             onClick={() => onOpenCase(c.id)}
+                            aria-label={`Open Dossier ${c.mrn}: ${c.primaryDiagnosis}`}
                             className="text-left text-xs font-medium text-ink hover:text-blue-700 dark:hover:text-sky-400 transition-colors line-clamp-1"
                           >
                             {c.primaryDiagnosis}
@@ -637,6 +648,7 @@ export function DashboardView({
                             whileTap={{ scale: 0.96 }}
                             disabled={restoringId === c.id}
                             hidden={!clinician || !managesBoard(clinician, c.organBoard)} onClick={() => handleRestore(c)}
+                            aria-label={`${restoringId === c.id ? 'Restoring' : 'Restore Case'} ${c.mrn}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap disabled:opacity-50"
                           >
                             <ArchiveRestore className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
@@ -647,6 +659,7 @@ export function DashboardView({
                             type="button"
                             whileTap={{ scale: 0.96 }}
                             onClick={() => onOpenCase(c.id)}
+                            aria-label={`${roleState.actionLabel} ${c.mrn}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap"
                           >
                             <span>{roleState.actionLabel}</span>
@@ -723,6 +736,7 @@ export function DashboardView({
                     type="button"
                     whileTap={{ scale: 0.98 }}
                     onClick={() => onEnterLiveMeeting(m.id)}
+                    aria-label={`${m.roomStatus === 'Live' ? 'Join Live Session' : 'Open Session Room'}: ${m.title}`}
                     className="w-full py-1.5 px-3 rounded text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                   >
                     {m.roomStatus === 'Live' ? 'Join Live Session' : 'Open Session Room'}
@@ -732,6 +746,15 @@ export function DashboardView({
             );
           })}
         </div>
+        {upcomingMeetings.length > 3 && onOpenSchedule && (
+          <button
+            type="button"
+            onClick={onOpenSchedule}
+            className="mt-3 inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-sky-400 font-medium transition-colors"
+          >
+            +{upcomingMeetings.length - 3} more in Board Schedule
+          </button>
+        )}
       </section>
     </div>
   );

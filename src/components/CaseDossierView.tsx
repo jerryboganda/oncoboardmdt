@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Archive,
@@ -47,7 +47,12 @@ export function CaseDossierView({
 }: CaseDossierViewProps) {
   const { pushToast } = useToast();
   const [activeTab, setActiveTab] = useState<DossierTab>(isRadiologist(clinician) ? 'dicom' : clinician.specialty === 'Molecular Pathology' ? 'pathology' : 'overview');
+  // The viewer is mounted on the first visit to the DICOM tab and then kept (hidden) so flipping tabs does not reload it.
+  const dicomVisitedRef = useRef(false);
+  const exportingRef = useRef(false);
+  if (activeTab === 'dicom') dicomVisitedRef.current = true;
   useEffect(() => {
+    dicomVisitedRef.current = false;
     setActiveTab(isRadiologist(clinician) ? 'dicom' : clinician.specialty === 'Molecular Pathology' ? 'pathology' : 'overview');
   }, [caseId, clinician.id, clinician.specialty]);
   const [patientCase, setPatientCase] = useState<PatientCase | null>(null);
@@ -100,24 +105,30 @@ export function CaseDossierView({
   };
 
   const handleDownloadReport = async () => {
-    if (!patientCase) return;
-    const { text } = await api.exportCaseReport(patientCase.id).catch((err) => {
-      pushToast({ title: 'Report unavailable', description: err.message, variant: 'warning' }); return { text: '' };
-    });
-    if (!text) return;
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${patientCase.mrn}_MDT_Consensus_Report.txt`;
-    link.click();
-    URL.revokeObjectURL(url);
-    pushToast({
-      title: 'EHR Consensus Report exported',
-      description: `Downloaded structured MDT summary for ${patientCase.mrn}.`,
-      variant: 'success',
-      organBoard: patientCase.organBoard,
-    });
+    if (!patientCase || exportingRef.current) return;
+    exportingRef.current = true;
+    try {
+      const { text } = await api.exportCaseReport(patientCase.id).catch((err) => {
+        pushToast({ title: 'Report unavailable', description: err.message, variant: 'warning' }); return { text: '' };
+      });
+      if (!text) return;
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${patientCase.mrn}_MDT_Consensus_Report.txt`;
+      link.click();
+      // Revoking straight after click() can cancel the download in some browsers.
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      pushToast({
+        title: 'EHR Consensus Report exported',
+        description: `Downloaded structured MDT summary for ${patientCase.mrn}.`,
+        variant: 'success',
+        organBoard: patientCase.organBoard,
+      });
+    } finally {
+      exportingRef.current = false;
+    }
   };
 
   if (loading) {
@@ -261,10 +272,11 @@ export function CaseDossierView({
         </div>
       </div>
 
-      {/* Tab Content with Smooth View Transition */}
+      {/* Tab Content with Smooth View Transition (the DICOM viewer is kept out of it, see below) */}
+      {activeTab !== 'dicom' && (
         <motion.div
           key={activeTab}
-          initial={activeTab === 'dicom' ? false : { opacity: 0, y: 5 }}
+          initial={{ opacity: 0, y: 5 }}
           animate={{ opacity: 1, y: 0 }}
           transition={VIEW_TRANSITION}
         >
@@ -375,14 +387,28 @@ export function CaseDossierView({
                       <div className="text-right font-mono tabular-nums">
                         <p
                           className={`font-semibold ${
-                            lab.flag === 'Elevated' || lab.flag === 'Critical'
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-ink'
+                            lab.flag === 'Critical'
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : lab.flag === 'Elevated'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-ink'
                           }`}
                         >
                           {lab.value} {lab.unit}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">{lab.flag}</p>
+                        <p
+                          className={`text-[11px] ${
+                            lab.flag === 'Critical'
+                              ? 'text-rose-700 dark:text-rose-400 font-semibold'
+                              : lab.flag === 'Elevated'
+                                ? 'text-amber-700 dark:text-amber-400 font-medium'
+                                : lab.flag === 'Low'
+                                  ? 'text-sky-700 dark:text-sky-400 font-medium'
+                                  : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {lab.flag}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -441,16 +467,6 @@ export function CaseDossierView({
 
       {activeTab === 'overview' && <CaseRoleWork patientCase={patientCase} clinician={clinician} clinicians={clinicians} onSaved={saveCase} />}
 
-      {activeTab === 'dicom' && (
-        <DicomViewer
-          clinician={clinician}
-          patientCase={patientCase}
-          annotations={annotations}
-          onAnnotationAdded={(annot) => setAnnotations((prev) => [annot, ...prev])}
-          onAnnotationDeleted={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id))}
-        />
-      )}
-
       {activeTab === 'pathology' && <>
         <PathologyPanel patientCase={patientCase} />
         {clinician.specialty === 'Molecular Pathology' && !patientCase.archivedAt && !patientCase.consensus &&
@@ -469,6 +485,22 @@ export function CaseDossierView({
 
       {activeTab === 'ai' && <AiAssistPanel patientCase={patientCase} />}
         </motion.div>
+      )}
+
+      {/* The viewer stays mounted once opened (slice, window/level, zoom and any draft survive a tab flip) and sits
+          outside every motion wrapper: the diagnostic canvas never animates. */}
+      {dicomVisitedRef.current && (
+        <div hidden={activeTab !== 'dicom'}>
+          <DicomViewer
+            clinician={clinician}
+            patientCase={patientCase}
+            annotations={annotations}
+            onAnnotationAdded={(annot) => setAnnotations((prev) => [annot, ...prev])}
+            onAnnotationDeleted={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id))}
+            suspended={activeTab !== 'dicom'}
+          />
+        </div>
+      )}
 
       <SpringModal
         open={archiveOpen}

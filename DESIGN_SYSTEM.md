@@ -1,10 +1,11 @@
 # OncoBoard MDT — UI/UX Design System (FROZEN)
 
-**Version 1.4 · 2026-12-11 · Authority: the project owner, delegating amendments to the agent (§13).**
+**Version 1.5 · 2026-12-11 · Authority: the project owner, delegating amendments to the agent (§13).**
 This file is the single source of truth for every pixel, word, and motion in the app. It was extracted from the shipped code (not invented). If code and this file disagree, **this file wins for all new work**.
 *v1.1 (owner-approved): global keyboard-focus rules, semantic neutral tokens (`bg-panel`, `text-ink`, …) wired to the `index.css` variables, organ hues reserved to `organPalette.ts`, `text-[13px]` removed.*
 *v1.2 (owner decision): all linting, automated tests and the design-guard script were deleted. Every rule in this file still applies; compliance is by agent diligence plus the owner's live review (see `AGENTS.md` §1).*
 *v1.3 (owner-approved, 2026-11-21): §16 adds the marketing website (`site/`, served at `/`) as a separately scoped surface with its own bolder rules. §1–§15 still govern the clinical app (served at `/app`) unchanged.*
+*v1.5 (agent amendment, 2026-12-11): `SpringModal` gains focus management and an optional `dismissible` prop; `index.css` / `index.html` apply the documented Dark Radiology default before first paint and honour reduced motion for smooth scroll and skeleton pulse. No new token, colour, size, radius, shadow, icon or dependency. See §13.1.*
 *v1.4 (owner-approved, 2026-12-11): §13 rewritten — design-system amendments are decided, logged and shipped by the agent instead of requested from the owner, so the delivery loop never waits on a human (`AGENTS.md` §1.3). No token, recipe or rule in §1–§12, §14–§16 changed.*
 
 **Audit basis:** `src/index.css`, `index.html`, `App`, `Sidebar`, `TopBar`, `ToastProvider`, `MotionPrimitives`, `organPalette`, `DashboardView`, `CommandPalette`, `NewCaseModal`, `AiAssistPanel`, `CaseDossierView` (header/tabs), `ClinicalAnalyticsView` (palette/tooltip), plus codebase-wide pattern counts across all 17 components and the reference screenshots in `.aistudio/artifacts/**` and `implementation_plan.md`.
@@ -271,7 +272,7 @@ Cell pattern: line 1 `font-mono text-xs font-semibold tabular-nums text-ink` (or
 **Loading:** 4 skeleton rows `animate-pulse`, bars `h-4 w-N bg-slate-200 dark:bg-slate-800 rounded`. **Empty:** `py-12 px-6 text-center` → title `text-sm font-medium` + helper `mt-1 text-xs text-slate-500 dark:text-slate-400` + Secondary "Reset Filters" + Primary create.
 
 ### 8.8 Modal — `SpringModal` only
-`<SpringModal open onClose labelledBy="…-title" maxWidthClass="max-w-2xl">`. Optional organ top rule `h-1 w-full ${token.topRuleClass}`. Header `flex items-center justify-between px-6 py-4 border-b border-hairline`: title `h2#id font-display text-base font-semibold` (optional `h-2.5 w-2.5 rounded-xs` swatch), subtitle `text-xs text-slate-500 dark:text-slate-400 mt-0.5`, close `Icon` button. Body `p-6 space-y-4`. Esc and backdrop-click close (built in). Never hand-roll another modal.
+`<SpringModal open onClose labelledBy="…-title" maxWidthClass="max-w-2xl">`. Optional organ top rule `h-1 w-full ${token.topRuleClass}`. Header `flex items-center justify-between px-6 py-4 border-b border-hairline`: title `h2#id font-display text-base font-semibold` (optional `h-2.5 w-2.5 rounded-xs` swatch), subtitle `text-xs text-slate-500 dark:text-slate-400 mt-0.5`, close `Icon` button. Body `p-6 space-y-4`. Esc and backdrop-click close (built in) unless `dismissible={false}`, which is for a dialog that shows a value the user must copy first (a temporary password): it then closes only through its explicit button. On open, focus moves into the panel and returns to the opener on close; Tab and Shift+Tab stay inside the topmost modal. Never hand-roll another modal.
 
 ### 8.9 Command palette
 `CommandPalette` is the only palette. New navigable things are added through `lib/commandSearch.ts` (`buildCommandItems`). Panel `max-w-2xl rounded-lg … shadow-2xl`, opens at `pt-[12vh]`, category label `px-4 py-1.5 text-[11px] font-medium text-slate-500`, row `px-4 py-2.5`, selected `bg-slate-100 dark:bg-slate-800/80`, footer hint row mono `text-[11px]`. Keys: ⌘/Ctrl+K toggle, ↑ ↓ Enter Esc.
@@ -335,6 +336,9 @@ The project owner has delegated design-system decisions to the agent (`AGENTS.md
 6. **Verified, not approved.** A change ships on a green `npm run build` plus the §15 self-check and the live smoke check — not on owner sign-off. The owner's live review may reverse it later; that reversal is a normal logged change.
 
 ### 13.1 Amendment log
+- 2026-12-11 · §8.8, §10 · `SpringModal`: focus moves in on open and is restored on close, Tab is trapped in the topmost modal, new optional `dismissible` prop (default true). The panel is a programmatically focused `tabIndex={-1}` div with `outline-none`; it is never reached by Tab, so §10's rule against removing button focus is unaffected. · Dialogs were reachable by keyboard behind the scrim, and the temporary-password dialog could be dismissed before the password was copied.
+- 2026-12-11 · §3.1, §7 · `index.html` carries `class="dark"` and `index.css` sets `color-scheme: dark` under `.dark`, so the documented default (Dark Radiology) holds before JS runs and native controls match; `index.css` adds a `prefers-reduced-motion` block (`scroll-behavior: auto`, no `animate-pulse`). · Light flash on load and an unsupported reduced-motion path; no token changed.
+- 2026-12-11 · §3.4 · Clinical Analytics shows the existing amber `text-[11px]` disclaimer line when months include sample baseline figures, and its CSV adds a `Source` column and a note. Boot failures render through a root error boundary using the §8.11 error-card recipe. · Sample figures were previously presented as live data; a render error left a blank page.
 - 2026-12-11 · §13 · Owner delegated design-system approval to the agent (`AGENTS.md` §1.3); protocol rewritten so changes are decided, logged and shipped rather than requested. · Enables fully automated delivery without owner gating.
 
 ## 14. Notes (deliberate; do not "fix")

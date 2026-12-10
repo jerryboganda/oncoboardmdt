@@ -3,6 +3,9 @@ import { FileText, Send, Sparkles } from 'lucide-react';
 import { api } from '../services/api';
 import type { AiMinutesResult, AiSynthesisResult, PatientCase } from '../types';
 
+/** Constant disclaimer shown under every AI output, in addition to any text the server returns. */
+export const AI_DISCLAIMER = 'AI-generated. For decision support only. Review against the clinical record before use.';
+
 interface AiAssistPanelProps {
   patientCase: PatientCase;
   onApplyMinutes?: (minutes: AiMinutesResult) => void;
@@ -73,7 +76,7 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
             AI Clinical Decision Support & Guideline Synthesis
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Synthesizes TNM staging, NGS biomarkers, RECIST measurements, and board discussions into structured NCCN/ESMO-aligned decision support. Attending clinician verification required.
+            Synthesises TNM staging, NGS biomarkers, RECIST measurements, and board discussions into structured NCCN/ESMO-aligned decision support. Attending clinician verification required.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -84,7 +87,7 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{loadingSynth ? 'Synthesizing...' : 'Run Guideline Synthesis'}</span>
+            <span>{loadingSynth ? 'Synthesising...' : 'Run Guideline Synthesis'}</span>
           </button>
           <button
             type="button"
@@ -185,9 +188,12 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
             </div>
           </div>
 
-          <p className="text-[11px] text-amber-700 dark:text-amber-400 pt-2 border-t border-hairline">
-            {synthesis.disclaimer}
-          </p>
+          <div className="pt-2 border-t border-hairline space-y-0.5">
+            {synthesis.disclaimer?.trim() && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400">{synthesis.disclaimer}</p>
+            )}
+            <p className="text-[11px] text-amber-700 dark:text-amber-400">{AI_DISCLAIMER}</p>
+          </div>
         </section>
       )}
 
@@ -209,10 +215,10 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
             )}
           </div>
           <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-            <strong>Primary Recommendation:</strong> {minutes.primaryRecommendation}
+            <strong className="font-semibold">Primary Recommendation:</strong> {minutes.primaryRecommendation}
           </p>
           <p className="text-xs text-ink-muted leading-relaxed">
-            <strong>Rationale:</strong> {minutes.clinicalRationale}
+            <strong className="font-semibold">Rationale:</strong> {minutes.clinicalRationale}
           </p>
           {minutes.followUpActions.length > 0 && (
             <div className="space-y-1">
@@ -228,6 +234,7 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
               </ul>
             </div>
           )}
+          <p className="text-[11px] text-amber-700 dark:text-amber-400 pt-2 border-t border-hairline">{AI_DISCLAIMER}</p>
         </section>
       )}
 
@@ -239,7 +246,7 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
         <div className="flex flex-wrap gap-2">
           {[
             'Evaluate neoadjuvant vs. upfront surgical resection risk-benefit',
-            'Summarize biomarker-driven targeted therapy sequencing',
+            'Summarise biomarker-driven targeted therapy sequencing',
             'List key radiation planning constraints for this anatomical site',
           ].map((preset) => (
             <button
@@ -268,6 +275,11 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
                   {item.role === 'user' ? 'Clinician Query' : 'AI Decision Support'}
                 </span>
                 {item.text}
+                {item.role === 'assistant' && (
+                  <span className="block mt-2 pt-2 border-t border-hairline text-[11px] text-amber-700 dark:text-amber-400">
+                    {AI_DISCLAIMER}
+                  </span>
+                )}
               </div>
             ))}
           </div>

@@ -13,6 +13,8 @@ export interface ThroughputPoint {
   casesReviewed: number;
   consensusReached: number;
   avgCasesPerSession: number;
+  /** True when the month adds institutional sample figures to the live records. */
+  includesSampleBaseline: boolean;
 }
 
 export interface DiagnosisTrendPoint {
@@ -24,6 +26,7 @@ export interface DiagnosisTrendPoint {
   GI: number;
   Heme: number;
   total: number;
+  includesSampleBaseline: boolean;
 }
 
 export interface ProcessingTimeBoardMetric {
@@ -45,12 +48,14 @@ export interface ClinicalAnalyticsKpis {
   avgProcessingHours: number;
   slaCompliancePct: number;
   livePendingCases: number;
-  fastestBoard: OrganBoard;
+  /** Null until at least one board has a measured turnaround. */
+  fastestBoard: OrganBoard | null;
 }
 
 interface HistoricalMonthBaseline {
   monthKey: string;
   period: string;
+  sampleBaseline: boolean;
   meetingsByBoard: Record<OrganBoard, number>;
   multiOrganMeetings: number;
   diagnosesByBoard: Record<OrganBoard, number>;
@@ -60,11 +65,13 @@ interface HistoricalMonthBaseline {
   withinSlaPctByBoard: Record<OrganBoard, number>;
 }
 
-// Deterministic institutional baseline for Jun–Oct 2026; Nov 2026 is dynamically augmented by live DB rows.
+// SAMPLE institutional baseline for Jun–Nov 2026, not measured data. Live cases and meetings are added to the month they
+// belong to; months after Nov 2026 have no sample figures and show live records only.
 const HISTORICAL_BASELINES: HistoricalMonthBaseline[] = [
   {
     monthKey: '2026-06',
     period: 'Jun 2026',
+    sampleBaseline: true,
     meetingsByBoard: { Thoracic: 4, Neuro: 3, Breast: 4, GI: 3, Heme: 2 },
     multiOrganMeetings: 4,
     diagnosesByBoard: { Thoracic: 14, Neuro: 8, Breast: 13, GI: 10, Heme: 7 },
@@ -76,6 +83,7 @@ const HISTORICAL_BASELINES: HistoricalMonthBaseline[] = [
   {
     monthKey: '2026-07',
     period: 'Jul 2026',
+    sampleBaseline: true,
     meetingsByBoard: { Thoracic: 4, Neuro: 3, Breast: 4, GI: 4, Heme: 2 },
     multiOrganMeetings: 4,
     diagnosesByBoard: { Thoracic: 16, Neuro: 9, Breast: 14, GI: 12, Heme: 8 },
@@ -87,6 +95,7 @@ const HISTORICAL_BASELINES: HistoricalMonthBaseline[] = [
   {
     monthKey: '2026-08',
     period: 'Aug 2026',
+    sampleBaseline: true,
     meetingsByBoard: { Thoracic: 5, Neuro: 3, Breast: 4, GI: 4, Heme: 3 },
     multiOrganMeetings: 4,
     diagnosesByBoard: { Thoracic: 18, Neuro: 10, Breast: 15, GI: 13, Heme: 9 },
@@ -98,6 +107,7 @@ const HISTORICAL_BASELINES: HistoricalMonthBaseline[] = [
   {
     monthKey: '2026-09',
     period: 'Sep 2026',
+    sampleBaseline: true,
     meetingsByBoard: { Thoracic: 5, Neuro: 4, Breast: 5, GI: 4, Heme: 3 },
     multiOrganMeetings: 4,
     diagnosesByBoard: { Thoracic: 20, Neuro: 11, Breast: 17, GI: 14, Heme: 10 },
@@ -109,6 +119,7 @@ const HISTORICAL_BASELINES: HistoricalMonthBaseline[] = [
   {
     monthKey: '2026-10',
     period: 'Oct 2026',
+    sampleBaseline: true,
     meetingsByBoard: { Thoracic: 5, Neuro: 4, Breast: 5, GI: 5, Heme: 3 },
     multiOrganMeetings: 5,
     diagnosesByBoard: { Thoracic: 21, Neuro: 12, Breast: 18, GI: 15, Heme: 11 },
@@ -119,10 +130,10 @@ const HISTORICAL_BASELINES: HistoricalMonthBaseline[] = [
   },
 ];
 
-// Current month baseline prior to adding live DB cases/meetings (early Nov 2026 institutional activity)
 const CURRENT_MONTH_PRIOR_BASELINE: HistoricalMonthBaseline = {
   monthKey: '2026-11',
   period: 'Nov 2026',
+  sampleBaseline: true,
   meetingsByBoard: { Thoracic: 3, Neuro: 3, Breast: 3, GI: 3, Heme: 2 },
   multiOrganMeetings: 3,
   diagnosesByBoard: { Thoracic: 15, Neuro: 9, Breast: 14, GI: 12, Heme: 8 },
@@ -136,39 +147,59 @@ function round1(val: number): number {
   return Math.round(val * 10) / 10;
 }
 
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function monthKeyOf(iso: string | null | undefined): string | null {
+  const ms = Date.parse(iso ?? '');
+  if (Number.isNaN(ms)) return null;
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+const zeroByBoard = (): Record<OrganBoard, number> => ({ Thoracic: 0, Neuro: 0, Breast: 0, GI: 0, Heme: 0 });
+
+function emptyMonth(monthKey: string): HistoricalMonthBaseline {
+  const [year, month] = monthKey.split('-').map(Number);
+  return {
+    monthKey,
+    period: `${MONTH_NAMES[month - 1]} ${year}`,
+    sampleBaseline: false,
+    meetingsByBoard: zeroByBoard(),
+    multiOrganMeetings: 0,
+    diagnosesByBoard: zeroByBoard(),
+    consensusByBoard: zeroByBoard(),
+    avgHoursByBoard: zeroByBoard(),
+    urgentHoursByBoard: zeroByBoard(),
+    withinSlaPctByBoard: zeroByBoard(),
+  };
+}
+
+const SAMPLE_MONTHS = new Map([...HISTORICAL_BASELINES, CURRENT_MONTH_PRIOR_BASELINE].map((month) => [month.monthKey, month]));
+
 /**
- * Computes intake-to-resolution processing time in hours for a patient case.
- * Uses consensus sign-off timestamp when ratified, otherwise updatedAt or referenceNow.
+ * Intake-to-resolution hours for a patient case: to the consensus sign-off when ratified, otherwise elapsed
+ * time to now (an open case is still waiting). Returns NaN when the creation time is unreadable.
  */
 export function computeCaseProcessingHours(
   patientCase: PatientCase,
-  referenceNowIso = '2026-11-20T18:00:00.000Z',
+  referenceNowIso = new Date().toISOString(),
 ): number {
   const startMs = Date.parse(patientCase.createdAt);
-  if (Number.isNaN(startMs)) return 36;
-
-  const endIso = patientCase.consensus?.signedOffAt || patientCase.updatedAt || referenceNowIso;
-  const parsedEndMs = Date.parse(endIso);
-  const refMs = Date.parse(referenceNowIso);
-  const endMs = Number.isNaN(parsedEndMs) ? refMs : Math.max(parsedEndMs, startMs);
-
-  const rawHours = (endMs - startMs) / (1000 * 60 * 60);
-  // If a case was just created moments ago in the current session, assign realistic initial triage time (4–12h)
-  if (rawHours < 2) {
-    return patientCase.urgency === 'Urgent' ? 6 : patientCase.urgency === 'Priority' ? 12 : 18;
-  }
-  return round1(Math.min(rawHours, 240));
+  if (Number.isNaN(startMs)) return Number.NaN;
+  const signedMs = Date.parse(patientCase.consensus?.signedOffAt ?? '');
+  const endMs = Number.isNaN(signedMs) ? Date.parse(referenceNowIso) : signedMs;
+  return round1(Math.max(0, (endMs - startMs) / (1000 * 60 * 60)));
 }
 
 function getTimeframeMonthCount(timeframe: AnalyticsTimeframe): number {
   switch (timeframe) {
     case '30d':
-      return 2; // Oct–Nov comparison for readable trend line while focusing on recent 30d window
+      return 2; // current and previous month, so the trend line has two points
     case '90d':
-      return 3; // Sep–Nov
+      return 3;
     case '6m':
     default:
-      return 6; // Jun–Nov
+      return 6;
   }
 }
 
@@ -176,41 +207,46 @@ function buildCombinedMonthlySeries(
   cases: PatientCase[],
   meetings: MdtMeeting[],
   timeframe: AnalyticsTimeframe,
+  nowIso = new Date().toISOString(),
 ): HistoricalMonthBaseline[] {
-  // Augment Nov 2026 baseline with actual live database cases and meetings
-  const novDiagnoses: Record<OrganBoard, number> = { ...CURRENT_MONTH_PRIOR_BASELINE.diagnosesByBoard };
-  const novConsensus: Record<OrganBoard, number> = { ...CURRENT_MONTH_PRIOR_BASELINE.consensusByBoard };
-  const novMeetings: Record<OrganBoard, number> = { ...CURRENT_MONTH_PRIOR_BASELINE.meetingsByBoard };
-  let novMultiMeetings = CURRENT_MONTH_PRIOR_BASELINE.multiOrganMeetings;
+  const nowKey = monthKeyOf(nowIso) ?? '2026-11';
+  const [nowYear, nowMonth] = nowKey.split('-').map(Number);
+  const count = getTimeframeMonthCount(timeframe);
+
+  // Oldest first, ending at the current month; each month starts from its sample figures (if any) or from zero.
+  const months = Array.from({ length: count }, (_, index) => {
+    const offset = count - 1 - index;
+    const d = new Date(Date.UTC(nowYear, nowMonth - 1 - offset, 1));
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    const sample = SAMPLE_MONTHS.get(key);
+    return sample
+      ? {
+          ...sample,
+          meetingsByBoard: { ...sample.meetingsByBoard },
+          diagnosesByBoard: { ...sample.diagnosesByBoard },
+          consensusByBoard: { ...sample.consensusByBoard },
+        }
+      : emptyMonth(key);
+  });
+  const byKey = new Map(months.map((month) => [month.monthKey, month]));
 
   for (const c of cases) {
-    if (novDiagnoses[c.organBoard] !== undefined) {
-      novDiagnoses[c.organBoard] += 1;
-      if (c.status === 'Consensus Reached') {
-        novConsensus[c.organBoard] += 1;
-      }
-    }
+    const month = byKey.get(monthKeyOf(c.createdAt) ?? '');
+    if (!month || month.diagnosesByBoard[c.organBoard] === undefined) continue;
+    month.diagnosesByBoard[c.organBoard] += 1;
+    if (c.status === 'Consensus Reached') month.consensusByBoard[c.organBoard] += 1;
   }
 
+  // A scheduled meeting has not been held yet.
   for (const m of meetings) {
-    if (m.organBoard === 'Multi-Organ') {
-      novMultiMeetings += 1;
-    } else if (novMeetings[m.organBoard] !== undefined) {
-      novMeetings[m.organBoard] += 1;
-    }
+    if (m.roomStatus !== 'Live' && m.roomStatus !== 'Completed') continue;
+    const month = byKey.get(monthKeyOf(m.scheduledStart) ?? '');
+    if (!month) continue;
+    if (m.organBoard === 'Multi-Organ') month.multiOrganMeetings += 1;
+    else if (month.meetingsByBoard[m.organBoard] !== undefined) month.meetingsByBoard[m.organBoard] += 1;
   }
 
-  const novCombined: HistoricalMonthBaseline = {
-    ...CURRENT_MONTH_PRIOR_BASELINE,
-    diagnosesByBoard: novDiagnoses,
-    consensusByBoard: novConsensus,
-    meetingsByBoard: novMeetings,
-    multiOrganMeetings: novMultiMeetings,
-  };
-
-  const full6m = [...HISTORICAL_BASELINES, novCombined];
-  const count = getTimeframeMonthCount(timeframe);
-  return full6m.slice(full6m.length - count);
+  return months;
 }
 
 export function buildMdtThroughputSeries(
@@ -238,6 +274,7 @@ export function buildMdtThroughputSeries(
       casesReviewed,
       consensusReached,
       avgCasesPerSession: meetingsHeld > 0 ? round1(casesReviewed / meetingsHeld) : 0,
+      includesSampleBaseline: m.sampleBaseline,
     };
   });
 }
@@ -266,6 +303,7 @@ export function buildDiagnosisTrendsByOrgan(
       GI,
       Heme,
       total: Thoracic + Neuro + Breast + GI + Heme,
+      includesSampleBaseline: m.sampleBaseline,
     };
   });
 }
@@ -274,44 +312,44 @@ export function buildProcessingTimeMetrics(
   cases: PatientCase[],
   meetings: MdtMeeting[],
   timeframe: AnalyticsTimeframe,
-  referenceNowIso = '2026-11-20T18:00:00.000Z',
+  referenceNowIso = new Date().toISOString(),
   permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
 ): ProcessingTimeBoardMetric[] {
-  const months = buildCombinedMonthlySeries(cases, meetings, timeframe);
+  const months = buildCombinedMonthlySeries(cases, meetings, timeframe, referenceNowIso);
+  const windowKeys = new Set(months.map((m) => m.monthKey));
+  const sampleMonths = months.filter((m) => m.sampleBaseline);
+  const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
 
   return permittedBoards.map((board) => {
     const liveBoardCases = cases.filter((c) => c.organBoard === board);
     const totalCohortCases = months.reduce((sum, m) => sum + m.diagnosesByBoard[board], 0);
     const consensusCount = months.reduce((sum, m) => sum + m.consensusByBoard[board], 0);
 
-    const baselineAvgHours =
-      months.reduce((sum, m) => sum + m.avgHoursByBoard[board], 0) / Math.max(1, months.length);
-    const baselineUrgentHours =
-      months.reduce((sum, m) => sum + m.urgentHoursByBoard[board], 0) / Math.max(1, months.length);
-    const baselineSlaPct =
-      months.reduce((sum, m) => sum + m.withinSlaPctByBoard[board], 0) / Math.max(1, months.length);
+    // Only cases created inside the window are measured, and only months with sample figures contribute a baseline.
+    const windowCases = liveBoardCases.filter((c) => windowKeys.has(monthKeyOf(c.createdAt) ?? ''));
+    const liveHours = windowCases.map((c) => computeCaseProcessingHours(c, referenceNowIso)).filter(Number.isFinite);
+    const urgentHours = windowCases
+      .filter((c) => c.urgency === 'Urgent')
+      .map((c) => computeCaseProcessingHours(c, referenceNowIso))
+      .filter(Number.isFinite);
 
-    // Blend live DB case processing times with institutional period baseline weighted by case volume
-    let avgHours = baselineAvgHours;
-    let withinSlaPct = baselineSlaPct;
+    const baselineAvg = sampleMonths.length ? mean(sampleMonths.map((m) => m.avgHoursByBoard[board])) : null;
+    const baselineUrgent = sampleMonths.length ? mean(sampleMonths.map((m) => m.urgentHoursByBoard[board])) : null;
+    const baselineSla = sampleMonths.length ? mean(sampleMonths.map((m) => m.withinSlaPctByBoard[board])) : null;
 
-    if (liveBoardCases.length > 0) {
-      const liveHours = liveBoardCases.map((c) => computeCaseProcessingHours(c, referenceNowIso));
-      const liveMean = liveHours.reduce((s, h) => s + h, 0) / liveHours.length;
-      const liveWeight = Math.min(0.35, liveBoardCases.length / Math.max(1, totalCohortCases) * 2.5);
-      avgHours = baselineAvgHours * (1 - liveWeight) + liveMean * liveWeight;
-
-      const liveSlaMetPct =
-        (liveHours.filter((h) => h <= SLA_TARGET_HOURS).length / liveHours.length) * 100;
-      withinSlaPct = baselineSlaPct * (1 - liveWeight) + liveSlaMetPct * liveWeight;
-    }
+    const liveMean = liveHours.length ? mean(liveHours) : null;
+    const liveSla = liveHours.length ? (liveHours.filter((h) => h <= SLA_TARGET_HOURS).length / liveHours.length) * 100 : null;
+    // Blend live case times with the sample baseline, weighted by case volume; with no baseline the live figures stand alone.
+    const liveWeight = Math.min(0.35, (liveHours.length / Math.max(1, totalCohortCases)) * 2.5);
+    const blend = (baseline: number | null, live: number | null) =>
+      baseline === null ? live ?? 0 : live === null ? baseline : baseline * (1 - liveWeight) + live * liveWeight;
 
     return {
       board,
-      avgHours: round1(avgHours),
-      urgentAvgHours: round1(baselineUrgentHours),
+      avgHours: round1(blend(baselineAvg, liveMean)),
+      urgentAvgHours: round1(baselineUrgent ?? (urgentHours.length ? mean(urgentHours) : 0)),
       slaTargetHours: SLA_TARGET_HOURS,
-      withinSlaPct: Math.round(withinSlaPct),
+      withinSlaPct: Math.round(blend(baselineSla, liveSla)),
       liveCaseCount: liveBoardCases.length,
       totalCohortCases,
       consensusCount,
@@ -324,7 +362,7 @@ export function computeAnalyticsKpis(
   meetings: MdtMeeting[],
   organFilter: OrganBoard | 'All',
   timeframe: AnalyticsTimeframe,
-  referenceNowIso = '2026-11-20T18:00:00.000Z',
+  referenceNowIso = new Date().toISOString(),
   permittedBoards: readonly OrganBoard[] = ALL_ORGAN_BOARDS,
 ): ClinicalAnalyticsKpis {
   const throughput = buildMdtThroughputSeries(cases, meetings, organFilter, timeframe, permittedBoards);
@@ -349,7 +387,8 @@ export function computeAnalyticsKpis(
     (c) => (organFilter === 'All' || c.organBoard === organFilter) && c.status !== 'Consensus Reached',
   ).length;
 
-  const fastest = [...processingAll].sort((a, b) => a.avgHours - b.avgHours)[0]?.board ?? 'Breast';
+  // A board with no measured turnaround (0 h) is not the fastest.
+  const fastest = [...processingAll].filter((p) => p.avgHours > 0).sort((a, b) => a.avgHours - b.avgHours)[0]?.board ?? null;
 
   return {
     totalMeetings,
@@ -369,19 +408,24 @@ export function formatAnalyticsCsv(
   processingMetrics: ProcessingTimeBoardMetric[],
 ): string {
   const lines: string[] = [];
+  const source = (row: { includesSampleBaseline: boolean }) => (row.includesSampleBaseline ? 'Sample baseline + live' : 'Live records');
+  if (throughput.some((row) => row.includesSampleBaseline)) {
+    lines.push('NOTE: Rows marked "Sample baseline + live" add institutional sample figures to live records; the processing-time section blends the same sample baseline with live cases.');
+    lines.push('');
+  }
   lines.push('SECTION: MDT MEETING THROUGHPUT');
-  lines.push('Period,MDT Meetings Held,Cases Reviewed,Consensus Reached,Avg Cases Per Session');
+  lines.push('Period,MDT Meetings Held,Cases Reviewed,Consensus Reached,Avg Cases Per Session,Source');
   for (const row of throughput) {
     lines.push(
-      `${row.period},${row.meetingsHeld},${row.casesReviewed},${row.consensusReached},${row.avgCasesPerSession}`,
+      `${row.period},${row.meetingsHeld},${row.casesReviewed},${row.consensusReached},${row.avgCasesPerSession},${source(row)}`,
     );
   }
 
   lines.push('');
   lines.push('SECTION: DIAGNOSIS TRENDS BY ORGAN BOARD');
-  lines.push('Period,Thoracic,Neuro,Breast,GI,Heme,Total');
+  lines.push('Period,Thoracic,Neuro,Breast,GI,Heme,Total,Source');
   for (const row of diagnosisTrends) {
-    lines.push(`${row.period},${row.Thoracic},${row.Neuro},${row.Breast},${row.GI},${row.Heme},${row.total}`);
+    lines.push(`${row.period},${row.Thoracic},${row.Neuro},${row.Breast},${row.GI},${row.Heme},${row.total},${source(row)}`);
   }
 
   lines.push('');

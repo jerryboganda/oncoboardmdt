@@ -34,6 +34,7 @@
     --text-primary: var(--color-slate-100);
     --text-secondary: var(--color-slate-400);
     --accent-clinical: var(--color-sky-400);
+    color-scheme: dark;
   }
 
   html {
@@ -87,6 +88,16 @@ textarea:focus {
 
 .dark ::-webkit-scrollbar-thumb {
   background: rgba(71, 85, 105, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-pulse {
+    animation: none;
+  }
 }
 
 @media print {

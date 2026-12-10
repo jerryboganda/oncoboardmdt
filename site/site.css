@@ -2,7 +2,7 @@
    Layout: editorial, light-first; spectrum of the five organ-board hues as the brand device. */
 :root{
   --bg:#F7F6F2;--bg2:#EFEDE6;--panel:#FFFFFF;--panel2:#FBFAF7;
-  --ink:#0D1117;--ink2:#1F2630;--muted:#4A5260;--dim:#6B7380;
+  --ink:#0D1117;--ink2:#1F2630;--muted:#4A5260;--dim:#636B78;
   --line:rgba(13,17,23,.09);--line2:rgba(13,17,23,.18);
   --accent:#1D4ED8;--on-accent:#FFFFFF;
   --thor:#0284C7;--neuro:#7C3AED;--breast:#DB2777;--gi:#D97706;--heme:#059669;
@@ -42,10 +42,11 @@ section,[id]{scroll-margin-top:90px}
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 [data-i]{display:inline-flex;align-items:center;justify-content:center;flex:none}
 [data-i] svg{width:100%;height:100%}
-:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 ::selection{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 .sw{display:inline-block;width:8px;height:8px;border-radius:2px;flex:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip:not(.sr){padding:10px 18px;border-radius:999px;background:var(--ink);color:var(--bg);font:600 14px var(--body);text-decoration:none}
 
 /* buttons */
 .btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:10px;height:52px;padding:0 26px;border-radius:999px;font:600 15px var(--body);text-decoration:none;border:1.5px solid transparent;cursor:pointer;white-space:nowrap;transition:background-color .25s,color .25s,border-color .25s;will-change:transform}
@@ -83,7 +84,7 @@ section,[id]{scroll-margin-top:90px}
 #theme:hover [data-i]{transform:rotate(40deg)}
 .menu-btn{display:none}
 @media (max-width:1180px){.links,.signin{display:none}.menu-btn{display:grid}}
-@media (max-width:420px){.nav .btn-p{display:none}}
+@media (max-width:520px){.nav .btn-p{display:none}.nav .wrap{gap:16px}}
 .sheet{position:fixed;inset:0;z-index:90;background:var(--bg);padding:calc(env(safe-area-inset-top,0px) + 18px) max(20px,env(safe-area-inset-right,0px)) 24px max(20px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain;opacity:0;pointer-events:none;transition:opacity .3s}
 .sheet.open{opacity:1;pointer-events:auto}
 .sheet-top{display:flex;justify-content:space-between;align-items:center;height:56px;margin-bottom:12px}
@@ -151,7 +152,7 @@ section,[id]{scroll-margin-top:90px}
 .day .intro{margin-top:16px;font-size:17px}
 .tgl2{display:inline-flex;padding:4px;border-radius:999px;background:color-mix(in srgb,var(--bg) 10%,transparent);margin-top:28px;position:relative}
 .tgl2 button{position:relative;z-index:1;border:0;background:transparent;padding:10px 18px;border-radius:999px;font:600 14px var(--body);color:color-mix(in srgb,var(--bg) 70%,transparent);cursor:pointer;transition:color .3s}
-.tgl2 button[aria-selected="true"]{color:var(--ink)}
+.tgl2 button[aria-pressed="true"]{color:var(--ink)}
 .tgl2 .pill{position:absolute;top:4px;bottom:4px;left:0;border-radius:999px;background:var(--bg);transition:transform .5s var(--ease),width .5s var(--ease)}
 .tl{list-style:none;margin:0;padding:0;position:relative}
 .tl li{display:grid;grid-template-columns:100px minmax(0,1fr);gap:20px;padding:18px 0;border-bottom:1px solid color-mix(in srgb,var(--bg) 14%,transparent)}
@@ -324,7 +325,7 @@ section,[id]{scroll-margin-top:90px}
 .chart-h p{font-size:14px;color:var(--dim)}
 .segc{display:inline-flex;padding:4px;border-radius:999px;background:var(--bg2);position:relative}
 .segc button{position:relative;z-index:1;border:0;background:transparent;padding:8px 16px;border-radius:999px;font:600 13px var(--body);color:var(--muted);cursor:pointer;transition:color .3s}
-.segc button[aria-selected="true"]{color:var(--ink)}
+.segc button[aria-pressed="true"]{color:var(--ink)}
 .segc .pill{position:absolute;top:4px;bottom:4px;left:0;border-radius:999px;background:var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.12);transition:transform .45s var(--ease),width .45s var(--ease)}
 .plot{position:relative;height:300px;margin-top:28px;display:grid;grid-template-columns:44px minmax(0,1fr)}
 .yax{position:relative;font:500 11px var(--mono);color:var(--dim)}
@@ -342,6 +343,7 @@ section,[id]{scroll-margin-top:90px}
 .xax div{display:grid;grid-template-columns:repeat(6,1fr);gap:clamp(10px,3vw,40px);padding:0 clamp(10px,3vw,40px);font-size:12.5px;color:var(--muted);text-align:center}
 .xax span{display:flex;flex-direction:column;align-items:center;gap:5px}
 .note-ex{font:500 12px var(--mono);color:var(--dim);margin-top:18px}
+.kpis+.note-ex{margin-top:-8px}
 @media (max-width:860px){.kpis{grid-template-columns:1fr 1fr}.kpi:nth-child(2){border-right:0}.kpi:nth-child(-n+2){border-bottom:1px solid var(--line)}.xax span{font-size:11px}}
 
 /* trust */

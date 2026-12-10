@@ -3,15 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Resources · OncoBoard MDT</title>
+<title>Where lung MDT time goes: findings from eight teams · OncoBoard MDT</title>
 <meta name="description" content="Practical reading for tumour board members: evidence on MDT efficiency, NHS streamlining guidance, RECIST 1.1, WHO CNS5 and running a board.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Public+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="site.css">
 <script>try{var t=localStorage.getItem('ob-b-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
 .ahead{padding-block:clamp(32px,5vw,72px) clamp(28px,4vw,52px)}
 .ahead h1{max-width:20ch}
+.ahead h1:focus{outline:0}
 .astd{font-size:clamp(18px,1.6vw,21px);line-height:1.55;color:var(--muted);max-width:40em;margin-top:20px}
 .ameta{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:24px;font:500 13px var(--mono);color:var(--dim)}
 .abody{padding-block:clamp(36px,5vw,64px) clamp(64px,8vw,110px);border-top:1px solid var(--line)}
@@ -31,7 +33,7 @@
 
 <div class="ahead"><div class="wrap">
   <p class="crumb"><a href="./">Home</a><span class="sep">/</span><a href="resources.html">Resources</a><span class="sep">/</span><span id="crumb-cat">Evidence</span></p>
-  <h1 class="h3big" id="a-title">Where lung MDT time goes: findings from eight teams</h1>
+  <h1 class="h3big" id="a-title" tabindex="-1">Where lung MDT time goes: findings from eight teams</h1>
   <p class="astd" id="a-std"></p>
   <p class="ameta"><span class="tag" id="a-cat">Evidence</span><span id="a-mins">3 min read</span><span>Last reviewed 21 November 2026</span></p>
 </div></div>
@@ -131,16 +133,16 @@
 <li><strong>Stable disease:</strong> neither enough shrinkage for partial response nor enough growth for progression.</li>
 </ul>
 <h2>A worked example</h2>
-<p>ONC-2026-4102 has three target lesions at baseline: a right upper lobe mass, a liver segment VI lesion and a subcarinal node. All values are in millimetres.</p>
+<p>ONC-2026-4102 is the OncoBoard sample case, a stage IIIA lung adenocarcinoma (T2b N2 M0). Its baseline sum of target lesions is 46.5 mm, led by a 36.2 mm spiculated mass in the right upper lobe. The follow-up sums below are illustrative, not data from a real patient. All values are in millimetres.</p>
 <div class="tw2"><table>
-<thead><tr><th>Time point</th><th class="num">RUL mass</th><th class="num">Liver VI</th><th class="num">Node (short axis)</th><th class="num">Sum</th><th>Response</th></tr></thead>
+<thead><tr><th>Time point</th><th class="num">Sum of target lesions</th><th>Response</th></tr></thead>
 <tbody>
-<tr><td>Baseline</td><td class="num">24.5</td><td class="num">18.0</td><td class="num">16.0</td><td class="num">58.5</td><td>Baseline</td></tr>
-<tr><td>Week 12</td><td class="num">15.0</td><td class="num">11.0</td><td class="num">9.0</td><td class="num">35.0</td><td>Partial response, −40.2% from baseline</td></tr>
-<tr><td>Week 24</td><td class="num">13.0</td><td class="num">10.0</td><td class="num">8.0</td><td class="num">31.0</td><td>Partial response, −47.0%; new nadir</td></tr>
-<tr><td>Week 36</td><td class="num">17.0</td><td class="num">13.0</td><td class="num">9.0</td><td class="num">39.0</td><td>Progressive disease, +25.8% and +8.0 mm from nadir</td></tr>
+<tr><td>Baseline</td><td class="num">46.5</td><td>Baseline</td></tr>
+<tr><td>Week 12</td><td class="num">30.0</td><td>Partial response, −35.5% from baseline</td></tr>
+<tr><td>Week 24</td><td class="num">25.0</td><td>Partial response, −46.2%; new nadir</td></tr>
+<tr><td>Week 36</td><td class="num">32.0</td><td>Progressive disease, +28.0% and +7.0 mm from nadir</td></tr>
 </tbody></table></div>
-<p>At week 36 the sum is still 33.3% below baseline. Compared with baseline it looks like a partial response. Compared with the nadir of 31.0 mm it has grown by 8.0 mm, which is 25.8%. Both thresholds for progression are met, so the response is progressive disease.</p>
+<p>At week 36 the sum is still 31.2% below baseline. Compared with baseline it looks like a partial response. Compared with the nadir of 25.0 mm it has grown by 7.0 mm, which is 28.0%. Both thresholds for progression are met, so the response is progressive disease.</p>
 <h2>Traps worth naming at the board</h2>
 <ul>
 <li><strong>Progression is measured from the nadir.</strong> Partial response is measured from baseline. Mixing them up is the commonest error.</li>
@@ -149,7 +151,7 @@
 <li><strong>Change of technique.</strong> A different slice thickness or modality can create change that is not real.</li>
 </ul>
 <h2>In OncoBoard</h2>
-<p>Measurements are calibrated in DICOM Studio and saved to the case as target or non-target lesions. The RECIST summary shows the sum and response, so the board discusses the same numbers the radiologist measured.</p>
+<p>Measurements are calibrated in DICOM Studio and saved to the case as target or non-target lesions. The RECIST summary shows the sum and response, so the board discusses the same numbers the radiologist measured. The summary compares the saved target sum with the baseline sum only, so check progression against the nadir at the board.</p>
 <h2>References</h2>
 <ol class="refs">
 <li>Eisenhauer EA, et al. New response evaluation criteria in solid tumours: revised RECIST guideline (version 1.1). <i>European Journal of Cancer</i>. 2009;45(2):228–247. <a href="https://doi.org/10.1016/j.ejca.2008.10.026" target="_blank" rel="noopener">doi:10.1016/j.ejca.2008.10.026</a></li>
@@ -301,7 +303,7 @@ function show(id,first){
   // TOC links keep the article hash and scroll in-page, so they never trigger an article switch
   toc.innerHTML='<p class="tt">On this page</p>'+hs.map(h=>`<a href="#${a.id}" data-to="${h.id}">${h.textContent}</a>`).join('');
   [['prev',order[i-1]],['next',order[i+1]]].forEach(([k,s])=>{const el=$('#'+k);el.hidden=!s;if(s){el.href='#'+s;$('#'+k+'-t').textContent=arts[order.indexOf(s)].dataset.title}});
-  if(!first)scrollTo({top:0,behavior:'instant'});
+  if(!first){scrollTo({top:0,behavior:'instant'});$('#a-title').focus({preventScroll:true})}
   if(io)io.disconnect();
   io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)toc.querySelectorAll('a').forEach(l=>l.classList.toggle('on',l.dataset.to===e.target.id))}),{rootMargin:'-15% 0px -70% 0px'});
   hs.forEach(h=>io.observe(h));

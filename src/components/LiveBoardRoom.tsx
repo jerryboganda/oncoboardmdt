@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import {
   CheckCircle2,
@@ -126,9 +126,16 @@ export function LiveBoardRoom({
     [cases, activeCaseId, meeting.agenda],
   );
 
+  // Async handlers compare against this after an await so a slow response never writes into another case's form.
+  const activeCaseRef = useRef<string | null>(null);
+  activeCaseRef.current = activeCase?.id ?? null;
+
+  // The same allocation drives the timer reset and the case-change effect below.
+  const allocatedSeconds = (meeting.agenda.find((item) => item.caseId === meeting.activeCaseId)?.allocatedMinutes ?? 15) * 60;
+
   useEffect(() => {
     setActiveCaseId(meeting.activeCaseId ?? (meeting.roomStatus === 'Live' ? null : meeting.agenda[0]?.caseId ?? null));
-    setTimerSeconds((meeting.agenda.find((item) => item.caseId === meeting.activeCaseId)?.allocatedMinutes ?? 15) * 60);
+    setTimerSeconds(allocatedSeconds);
     setTimerRunning(false);
   }, [meeting.id, meeting.activeCaseId, meeting.roomStatus]);
 
@@ -137,6 +144,7 @@ export function LiveBoardRoom({
     if (!activeCase) return;
     let mounted = true;
     setAnnotations([]); setVotes([]); setVoteRationale('');
+    setFeedbackError(null); setFeedbackSuccess(null);
     Promise.all([api.getCaseDetail(activeCase.id), api.getMeetingVotes(activeCase.id, meeting.id)]).then(([res, tally]) => {
       if (!mounted) return;
       setAnnotations(res.annotations);
@@ -172,6 +180,14 @@ export function LiveBoardRoom({
     `meeting:${meeting.id}`,
     tokenVersion,
     {
+      // Votes broadcast while the socket was down are never replayed, so refetch the tally whenever the room (re)connects.
+      onRoomReady: () => {
+        const caseId = activeCase?.id;
+        if (!caseId) return;
+        api.getMeetingVotes(caseId, meeting.id)
+          .then((tally) => { if (activeCaseRef.current === caseId) setVotes(tally.votes); })
+          .catch(() => undefined);
+      },
       onVotesUpdated: (payload) => {
         if (payload.caseId === activeCase?.id) {
           setVotes(payload.votes);
@@ -202,6 +218,8 @@ export function LiveBoardRoom({
   const activePresenter = meeting.agenda.find((item) => item.caseId === meeting.activeCaseId)?.presenterId;
   const [newPresenter, setNewPresenter] = useState('');
   const [sessionSaving, setSessionSaving] = useState(false);
+  const [selectingCase, setSelectingCase] = useState(false);
+  const [handingOver, setHandingOver] = useState(false);
   useEffect(() => { setNewPresenter(''); }, [meeting.activeCaseId, activePresenter]);
   const canSignOff = actingChair && inReview;
   const canDraft = Boolean(activeCase && !activeCase.consensus && clinician && (canSignOff || leadsCase(clinician, activeCase)));
@@ -211,11 +229,14 @@ export function LiveBoardRoom({
 
   const handleSelectAgendaCase = async (caseId: string) => {
     if (!controlsSession || meeting.roomStatus !== 'Live') { setActiveCaseId(caseId); return; }
+    if (selectingCase) return;
     setFeedbackError(null);
+    setSelectingCase(true);
     try {
       const { meeting: updated } = await api.updateMeeting(meeting.id, { activeCaseId: caseId, revision: meeting.revision });
       onMeetingUpdated(updated);
     } catch (err) { setFeedbackError(err instanceof Error ? err.message : 'Unable to select the case.'); }
+    finally { setSelectingCase(false); }
   };
 
   const handleCastVote = async (e: FormEvent) => {
@@ -223,6 +244,7 @@ export function LiveBoardRoom({
     if (!activeCase || !selectedVoteOption) return;
     const options = voteOptionsFor(activeCase);
     const chosen = options.includes(selectedVoteOption) ? selectedVoteOption : options[0];
+    const caseId = activeCase.id;
     setSubmittingVote(true);
     setFeedbackError(null);
     try {
@@ -231,9 +253,11 @@ export function LiveBoardRoom({
         rationale: voteRationale.trim(),
         meetingId: meeting.id,
       });
-      setVotes(updatedVotes);
-      setVoteRationale('');
-      setFeedbackSuccess('Your specialty consensus vote was recorded and broadcast live.');
+      if (activeCaseRef.current === caseId) {
+        setVotes(updatedVotes);
+        setVoteRationale('');
+        setFeedbackSuccess('Your specialty consensus vote was recorded and broadcast live.');
+      }
       pushToast({
         title: 'Specialty vote recorded',
         description: `${activeCase.mrn} · ${chosen}`,
@@ -241,7 +265,7 @@ export function LiveBoardRoom({
         organBoard: activeCase.organBoard,
       });
     } catch (err) {
-      setFeedbackError(err instanceof Error ? err.message : 'Unable to submit vote.');
+      if (activeCaseRef.current === caseId) setFeedbackError(err instanceof Error ? err.message : 'Unable to submit vote.');
     } finally {
       setSubmittingVote(false);
     }
@@ -249,10 +273,12 @@ export function LiveBoardRoom({
 
   const handleDraftMinutesWithAi = async () => {
     if (!activeCase) return;
+    const caseId = activeCase.id;
     setDraftingAi(true);
     setFeedbackError(null);
     try {
-      const { minutes } = await api.aiDraftMinutes(activeCase.id, `meeting:${meeting.id}`);
+      const { minutes } = await api.aiDraftMinutes(caseId, `meeting:${meeting.id}`);
+      if (activeCaseRef.current !== caseId) return; // the board moved on; do not write this draft into another case's form
       setAiDrafted(true);
       setPrimaryRec(minutes.primaryRecommendation);
       setStagingConfirmed(minutes.stagingConfirmed);
@@ -273,7 +299,7 @@ export function LiveBoardRoom({
         organBoard: activeCase.organBoard,
       });
     } catch (err) {
-      setFeedbackError(err instanceof Error ? err.message : 'AI minutes drafting failed.');
+      if (activeCaseRef.current === caseId) setFeedbackError(err instanceof Error ? err.message : 'AI minutes drafting failed.');
     } finally {
       setDraftingAi(false);
     }
@@ -303,9 +329,10 @@ export function LiveBoardRoom({
         };
       });
 
+    const caseId = activeCase.id;
     setSigning(true);
     try {
-      const { patientCase: signedCase } = await api.saveConsensusDraft(activeCase.id, {
+      const { patientCase: signedCase } = await api.saveConsensusDraft(caseId, {
         revision: activeCase.consensusDraft?.revision ?? null,
         primaryRecommendation: primaryRec.trim(),
         stagingConfirmed: stagingConfirmed.trim(),
@@ -315,14 +342,14 @@ export function LiveBoardRoom({
         meetingId: meeting.id,
       });
       onCaseUpdated(signedCase);
-      setFeedbackSuccess('Draft saved for chair review.');
+      if (activeCaseRef.current === caseId) setFeedbackSuccess('Draft saved for chair review.');
       pushToast({
         title: 'Consensus draft saved',
         variant: 'success',
         organBoard: signedCase.organBoard,
       });
     } catch (err) {
-      setFeedbackError(err instanceof Error ? err.message : 'Unable to save consensus draft.');
+      if (activeCaseRef.current === caseId) setFeedbackError(err instanceof Error ? err.message : 'Unable to save consensus draft.');
     } finally {
       setSigning(false);
     }
@@ -340,11 +367,14 @@ export function LiveBoardRoom({
   };
 
   const handleHandover = async () => {
+    if (handingOver) return;
+    setHandingOver(true);
     try {
       const { meeting: updated } = await api.updateMeeting(meeting.id, { revision: meeting.revision, handover: true });
       onMeetingUpdated(updated);
       pushToast({ title: 'Chair handed over to deputy' });
     } catch (err) { setFeedbackError(err instanceof Error ? err.message : 'Unable to hand over.'); }
+    finally { setHandingOver(false); }
   };
 
   const handleExportReport = async () => {
@@ -402,7 +432,7 @@ export function LiveBoardRoom({
       <section className="p-4 rounded-lg bg-panel border border-hairline flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+            <span className={`inline-flex items-center gap-1.5 font-semibold ${connected ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
               <span
                 className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-500'}`}
                 aria-hidden="true"
@@ -414,7 +444,7 @@ export function LiveBoardRoom({
             <span aria-hidden="true" className="text-slate-400">·</span>
             <span className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-600 dark:text-slate-300">
               <Users className="h-3.5 w-3.5" aria-hidden="true" />
-              {presence.length || 1} connected
+              {connected ? `${presence.length || 1} connected` : 'Not connected'}
             </span>
           </div>
           <h2 className="font-display text-base sm:text-lg font-bold text-ink">
@@ -429,12 +459,12 @@ export function LiveBoardRoom({
               type="checkbox"
               checked={followPresenter}
               onChange={(e) => setFollowPresenter(e.target.checked)}
-              className="accent-blue-700"
+              className="accent-blue-700 dark:accent-sky-400"
             />
             <span>Follow Presenter Slice Sync</span>
           </label>
 
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+          <div role="group" aria-label="Local timer" title="Local timer" className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
             <span className="font-mono text-sm font-semibold tabular-nums text-ink">
               {mins}:{secs}
             </span>
@@ -451,7 +481,7 @@ export function LiveBoardRoom({
               disabled={!controlsSession || meeting.roomStatus !== 'Live'}
               onClick={() => {
                 setTimerRunning(false);
-                setTimerSeconds(15 * 60);
+                setTimerSeconds(allocatedSeconds);
               }}
               aria-label="Reset case timer"
               className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
@@ -488,15 +518,19 @@ export function LiveBoardRoom({
                     <option key={person.id} value={person.id}>{person.fullName}</option>)}
                 </select>
               </div>
-              <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON}
+              <motion.button type="button" whileTap={{ scale: 0.97 }} className={`${SECONDARY_BUTTON} disabled:opacity-50`}
                 disabled={sessionSaving || !newPresenter || newPresenter === activePresenter} onClick={() => void saveSession({ presenterId: newPresenter })}>
                 Update Presenter
               </motion.button>
             </>}
-            <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={sessionSaving}
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={`${SECONDARY_BUTTON} disabled:opacity-50`} disabled={sessionSaving}
               onClick={() => void saveSession({ roomStatus: meeting.roomStatus === 'Live' ? 'Completed' : 'Live' })}>
               {meeting.roomStatus === 'Live' ? 'End Session' : 'Go Live'}
             </motion.button>
+            {actingChair && meeting.roomStatus === 'Live' && meeting.chairId === clinician?.id && meeting.deputyId &&
+              <motion.button type="button" whileTap={{ scale: 0.97 }} className={`${SECONDARY_BUTTON} disabled:opacity-50`} disabled={handingOver} onClick={() => void handleHandover()}>
+                {handingOver ? 'Handing Over...' : 'Hand Over to Deputy'}
+              </motion.button>}
           </div>
         </section>
       )}
@@ -507,7 +541,7 @@ export function LiveBoardRoom({
         </div>
       )}
       {feedbackSuccess && (
-        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300">
+        <div role="status" className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300">
           {feedbackSuccess}
         </div>
       )}
@@ -532,7 +566,9 @@ export function LiveBoardRoom({
                     type="button"
                     whileTap={{ scale: 0.985 }}
                     onClick={() => handleSelectAgendaCase(c.id)}
-                    className={`w-full p-2.5 rounded-md border text-left transition-colors ${
+                    disabled={selectingCase}
+                    aria-current={isSelected ? 'true' : undefined}
+                    className={`w-full p-2.5 rounded-md border text-left transition-colors disabled:opacity-50 ${
                       isSelected
                         ? `${token.borderClass} ${token.softBgClass}`
                         : 'border-hairline hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -544,16 +580,21 @@ export function LiveBoardRoom({
                           className={`h-2 w-2 rounded-xs shrink-0 ${token.swatchClass}`}
                           aria-hidden="true"
                         />
-                        0{idx + 1}. {c.mrn}
+                        {String(idx + 1).padStart(2, '0')}. {c.mrn}
                       </span>
-                      <span
-                        className={
-                          c.status === 'Consensus Reached'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }
-                      >
-                        {c.status === 'Consensus Reached' ? 'Signed' : `${item.allocatedMinutes}m`}
+                      <span className="inline-flex items-center gap-2">
+                        {c.id === meeting.activeCaseId && (
+                          <span className="text-emerald-700 dark:text-emerald-400 font-medium">Active</span>
+                        )}
+                        <span
+                          className={
+                            c.status === 'Consensus Reached'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }
+                        >
+                          {c.status === 'Consensus Reached' ? 'Signed' : `${item.allocatedMinutes}m`}
+                        </span>
                       </span>
                     </div>
                     <p className="mt-1 text-xs font-medium text-slate-800 dark:text-slate-200 line-clamp-2">
@@ -615,7 +656,7 @@ export function LiveBoardRoom({
                 </h3>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 dark:bg-slate-900">
+                <div role="tablist" aria-label="Case stage view" className="flex items-center gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-900 overflow-x-auto">
                   {(
                     [
                       ['dicom', 'Synced DICOM'],
@@ -627,8 +668,10 @@ export function LiveBoardRoom({
                       <button
                         key={id}
                         type="button"
+                        role="tab"
+                        aria-selected={active}
                         onClick={() => setActiveStageTab(id)}
-                        className={`relative px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+                        className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'text-ink'
                             : 'text-ink-muted hover:text-slate-900 dark:hover:text-slate-200'
@@ -697,7 +740,7 @@ export function LiveBoardRoom({
                     Actionable Molecular Variants
                   </h4>
                   {activeCase.genomics.mutations.length === 0 ? (
-                    <p className="text-slate-500">None reported</p>
+                    <p className="text-slate-500 dark:text-slate-400">None reported</p>
                   ) : (
                     <ul className="space-y-1 font-mono">
                       {activeCase.genomics.mutations.map((m, i) => (
@@ -829,8 +872,6 @@ export function LiveBoardRoom({
               )}
             </section>
 
-            {actingChair && meeting.roomStatus === 'Live' && meeting.chairId === clinician?.id && meeting.deputyId &&
-              <button type="button" className={SECONDARY_BUTTON} onClick={handleHandover}>Hand Over to Deputy</button>}
             {/* Formal Consensus Sign-Off Form */}
             <section className="lg:col-span-6 rounded-lg bg-panel border border-hairline p-5 space-y-3.5">
               <div className="flex items-center justify-between gap-2 border-b border-hairline pb-3">
@@ -889,6 +930,17 @@ export function LiveBoardRoom({
                     onChange={(e) => setClinicalRationale(e.target.value)}
                     placeholder="Summarize board reasoning, biomarker impact, and surgical/RT consensus..."
                     className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="consensus-trial" className={FORM_LABEL}>Clinical Trial Referral</label>
+                  <input
+                    id="consensus-trial"
+                    type="text"
+                    value={trialRec}
+                    onChange={(e) => setTrialRec(e.target.value)}
+                    placeholder="e.g. Refer for matched biomarker trial screening, or None"
+                    className={FORM_CONTROL}
                   />
                 </div>
                 <div>

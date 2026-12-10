@@ -33,6 +33,8 @@ class UnifiedDatabase {
   private sqliteWrites = Promise.resolve();
 
   public async transaction<T>(run: () => Promise<T>): Promise<T> {
+    // Already inside one: join it. A second SQLite transaction would wait on itself forever.
+    if (this.transactionContext.getStore()) return run();
     if (this.mysqlPool) {
       const connection = await this.mysqlPool.getConnection();
       try {
@@ -102,6 +104,9 @@ class UnifiedDatabase {
         || (process.env.NODE_ENV !== 'production' ? process.env.LOCAL_SQLITE_PATH : '');
       const dbPath = configuredPath
         ? path.resolve(configuredPath) : path.join(dataDir, 'oncoboard.sqlite');
+      if (process.env.NODE_ENV === 'production' && !process.env.SQLITE_PATH?.trim()) {
+        console.error(`[db] Production is using ${dbPath} because neither DB_HOST/DB_USER/DB_NAME nor SQLITE_PATH is set. Patient data there is lost when a deployment replaces the app directory.`);
+      }
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
       this.sqliteDb = new Database(dbPath);
       this.sqliteDb.pragma('journal_mode = WAL');

@@ -196,13 +196,15 @@ export function ClinicianAuthModal({
 
         <div className="p-5 space-y-4">
           {tabs.length > 1 && (
-          <div className="flex items-center gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-900 overflow-x-auto">
+          <div role="tablist" aria-label="Account access" className="flex items-center gap-1 p-1 rounded-md bg-slate-100 dark:bg-slate-900 overflow-x-auto">
             {tabs.map(([id, label]) => {
               const active = view === id;
               return (
                 <button
                   key={id}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => {
                     setMode(id);
                     setError(null);

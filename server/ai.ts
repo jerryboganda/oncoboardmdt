@@ -11,6 +11,28 @@ import type {
 
 const CLINICAL_MODEL = 'gemini-4-hydrogen';
 
+// Constant, so a model that omits or rewrites its own disclaimer can never remove it from the screen.
+export const AI_DISCLAIMER =
+  'AI-generated clinical decision support. It is not a diagnosis or a treatment decision; a qualified clinician must verify it against the full record.';
+
+const ACTION_SPECIALTIES = new Set([
+  'Medical Oncology', 'Surgical Oncology', 'Radiation Oncology', 'Diagnostic Radiology', 'Molecular Pathology', 'MDT Coordinator',
+]);
+
+// Model JSON is untrusted: every field is coerced to the shape the UI renders, so a missing array cannot crash it.
+const text = (value: unknown, max = 4000): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+const textList = (value: unknown, max = 30): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, max).map((item) => item.trim().slice(0, 1000)) : [];
+
+function parseModelJson(raw: string | undefined): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse((raw ?? '').trim() || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    throw new Error('The AI service returned an unreadable response. Try again.');
+  }
+}
+
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -112,8 +134,21 @@ export async function synthesizeCaseClinicalSupport(
     },
   });
 
-  const parsed = JSON.parse((response.text ?? '{}').trim()) as AiSynthesisResult;
-  return parsed;
+  const parsed = parseModelJson(response.text);
+  const pathways = Array.isArray(parsed.recommendedPathways) ? parsed.recommendedPathways.slice(0, 12) : [];
+  return {
+    stagingVerification: text(parsed.stagingVerification),
+    guidelineConcordance: text(parsed.guidelineConcordance),
+    recommendedPathways: pathways.map((item, index) => {
+      const row = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const rank = Number(row.rank);
+      return { rank: Number.isFinite(rank) && rank > 0 ? Math.round(rank) : index + 1, pathway: text(row.pathway, 500), evidenceLevel: text(row.evidenceLevel, 200), rationale: text(row.rationale) };
+    }),
+    biomarkerInsights: textList(parsed.biomarkerInsights),
+    diagnosticGaps: textList(parsed.diagnosticGaps),
+    clinicalTrialConsiderations: textList(parsed.clinicalTrialConsiderations),
+    disclaimer: AI_DISCLAIMER,
+  };
 }
 
 export async function analyzeDicomSliceSnapshot(
@@ -166,7 +201,14 @@ export async function analyzeDicomSliceSnapshot(
     },
   });
 
-  return JSON.parse((response.text ?? '{}').trim()) as AiDicomImpressionResult;
+  const parsed = parseModelJson(response.text);
+  return {
+    anatomicalRegion: text(parsed.anatomicalRegion, 500),
+    keyObservations: textList(parsed.keyObservations),
+    lesionCharacterization: text(parsed.lesionCharacterization),
+    suggestedFollowUpImaging: text(parsed.suggestedFollowUpImaging),
+    disclaimer: AI_DISCLAIMER,
+  };
 }
 
 export async function draftConsensusMinutes(
@@ -214,7 +256,25 @@ export async function draftConsensusMinutes(
     },
   });
 
-  return JSON.parse((response.text ?? '{}').trim()) as AiMinutesResult;
+  const parsed = parseModelJson(response.text);
+  const actions = Array.isArray(parsed.followUpActions) ? parsed.followUpActions.slice(0, 30) : [];
+  return {
+    primaryRecommendation: text(parsed.primaryRecommendation, 6000),
+    stagingConfirmed: text(parsed.stagingConfirmed, 6000),
+    clinicalRationale: text(parsed.clinicalRationale, 6000),
+    clinicalTrialRecommended: text(parsed.clinicalTrialRecommended, 6000),
+    executiveSummary: text(parsed.executiveSummary, 6000),
+    // An unknown specialty would make the saved draft fail validation, so it falls back to the coordinator.
+    followUpActions: actions.map((item) => {
+      const row = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const specialty = text(row.specialty, 64);
+      return {
+        specialty: (ACTION_SPECIALTIES.has(specialty) ? specialty : 'MDT Coordinator') as AiMinutesResult['followUpActions'][number]['specialty'],
+        task: text(row.task, 1000),
+        dueWindow: text(row.dueWindow, 160),
+      };
+    }).filter((row) => row.task),
+  };
 }
 
 export async function answerCaseQuestion(

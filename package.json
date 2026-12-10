@@ -9,7 +9,7 @@
     "start": "node server.js",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js"
+    "clean": "node -e \"for (const p of ['dist', 'server.js']) require('fs').rmSync(p, { recursive: true, force: true })\""
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

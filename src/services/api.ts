@@ -44,8 +44,8 @@ const CREDENTIAL_CALLS = /^\/api\/auth\/(login|register|demo-session|password)/;
 // Hostinger's LiteSpeed edge rate-limits the proxy address Cloudflare presents, so a
 // burst of parallel reads can come back as an empty 429. Space request starts and retry
 // the edge response; a 429 is answered before the request reaches the application.
-const REQUEST_GAP_MS = 600;
-const RETRY_DELAYS_MS = [1500, 3000, 6000];
+const REQUEST_GAP_MS = 1500;
+const RETRY_DELAYS_MS = [4000, 10000, 25000];
 let nextRequestAt = 0;
 
 async function waitForTurn(): Promise<void> {

@@ -96,8 +96,13 @@ class UnifiedDatabase {
       if (!fs.existsSync(dataDir)) {
         fs.mkdirSync(dataDir, { recursive: true });
       }
-      const dbPath = process.env.NODE_ENV !== 'production' && process.env.LOCAL_SQLITE_PATH
-        ? path.resolve(process.env.LOCAL_SQLITE_PATH) : path.join(dataDir, 'oncoboard.sqlite');
+      // Hostinger runs each deployment from a fresh version directory, so production
+      // needs an explicit path outside it or the database resets on every deploy.
+      const configuredPath = process.env.SQLITE_PATH?.trim()
+        || (process.env.NODE_ENV !== 'production' ? process.env.LOCAL_SQLITE_PATH : '');
+      const dbPath = configuredPath
+        ? path.resolve(configuredPath) : path.join(dataDir, 'oncoboard.sqlite');
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
       this.sqliteDb = new Database(dbPath);
       this.sqliteDb.pragma('journal_mode = WAL');
       this.engine = 'sqlite';

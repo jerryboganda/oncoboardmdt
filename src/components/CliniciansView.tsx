@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { Plus, X } from 'lucide-react';
+import { KeyRound, Plus, ShieldMinus, ShieldUser, Trash2, UserCheck, UserMinus, X } from 'lucide-react';
 import { FORM_CONTROL, FORM_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../lib/access';
 import { api } from '../services/api';
 import type { Clinician, ManagedClinician, OrganBoard, SpecialtyRole } from '../types';
@@ -10,6 +10,8 @@ import { useToast } from './ToastProvider';
 
 const BOARDS: OrganBoard[] = ['Thoracic', 'Neuro', 'Breast', 'GI', 'Heme'];
 const ERROR_CLASS = 'p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300';
+const ROW_ICON_BUTTON = 'p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors disabled:opacity-50';
+const DELETE_ICON_BUTTON = 'p-1.5 rounded text-rose-700 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 transition-colors disabled:opacity-50';
 type Editor = {
   fullName: string;
   email: string;
@@ -36,6 +38,8 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
   const [edit, setEdit] = useState<{ target: ManagedClinician | null; form: Editor } | null>(null);
   const [password, setPassword] = useState<{ email: string; value: string } | null>(null);
   const [removal, setRemoval] = useState<{ target: ManagedClinician; board: OrganBoard } | null>(null);
+
+  const [deletion, setDeletion] = useState<ManagedClinician | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -99,15 +103,15 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
       && (status === 'All' || status === accountStatus(item)));
   const close = () => {
     if (busy) return;
-    setEdit(null); setPassword(null); setRemoval(null); setMessage('');
+    setEdit(null); setPassword(null); setRemoval(null); setDeletion(null); setMessage('');
   };
 
   const modalTitle = edit ? edit.target ? 'Edit Clinician Access' : 'Create Clinician'
-    : removal ? 'Remove Board Access' : 'Temporary Password';
+    : removal ? 'Remove Board Access' : deletion ? 'Delete Clinician' : 'Temporary Password';
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-6">
-      {message && !edit && !removal && !password && <p role="alert" className={ERROR_CLASS}>{message}</p>}
+      {message && !edit && !removal && !password && !deletion && <p role="alert" className={ERROR_CLASS}>{message}</p>}
       <section aria-label="Clinician roster" className="rounded-lg bg-panel border border-hairline overflow-hidden">
         <div className="p-4 border-b border-hairline flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -149,28 +153,41 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
                     <td className="py-3 px-3 align-top">{accountStatus(item)}{item.mustChangePassword && !item.disabledAt && <p className="mt-0.5 text-[11px] text-ink-muted">Password change required</p>}</td>
                     <td className="py-3 px-3 align-top text-right">
                       <div className="flex flex-wrap justify-end gap-2">
-                        {item.management === 'full' && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
-                          aria-label={`Edit access for ${item.fullName}`} onClick={() => {
+                        {item.management === 'full' && <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}
+                          title="Edit Access" aria-label={`Edit access for ${item.fullName}`} onClick={() => {
                             setMessage('');
                             setEdit({ target: item, form: { ...item, approved: item.accessApproved, chair: item.isChair } });
-                          }}>Edit Access</motion.button>}
-                        {item.management === 'membership' && <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
-                          aria-label={`Remove board access for ${item.fullName}`} onClick={() => {
+                          }}>
+                            <ShieldUser className="h-3.5 w-3.5" aria-hidden="true" /></motion.button>}
+                        {item.management === 'membership' && <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}
+                          title="Remove Board Access" aria-label={`Remove board access for ${item.fullName}`} onClick={() => {
                             setMessage('');
                             setRemoval({ target: item, board: item.boards.includes(board as OrganBoard) ? board as OrganBoard : item.boards[0] });
-                          }}>Remove Board Access</motion.button>}
+                          }}>
+                            <ShieldMinus className="h-3.5 w-3.5" aria-hidden="true" /></motion.button>}
                         {item.management === 'full' && item.id !== actor.id && <>
-                          <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
-                            aria-label={`Reset password for ${item.fullName}`} onClick={() => void run(async () => {
+                          <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}
+                            title="Reset Password" aria-label={`Reset password for ${item.fullName}`} onClick={() => void run(async () => {
                               const { temporaryPassword } = await api.resetClinicianPassword(item.id);
                               setPassword({ email: item.email, value: temporaryPassword });
                               pushToast({ title: 'Temporary password issued' });
-                            })}>Reset Password</motion.button>
-                          <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy}
+                            })}>
+                            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" /></motion.button>
+                          <motion.button type="button" whileTap={{ scale: 0.96 }} className={ROW_ICON_BUTTON} disabled={busy}
+                            title={item.disabledAt ? 'Reactivate' : 'Deactivate'}
                             aria-label={`${item.disabledAt ? 'Reactivate' : 'Deactivate'} ${item.fullName}`} onClick={() => void run(async () => {
                               await (item.disabledAt ? api.reactivateClinician(item.id) : api.deactivateClinician(item.id));
                               pushToast({ title: item.disabledAt ? 'Clinician reactivated' : 'Clinician deactivated' });
-                            })}>{item.disabledAt ? 'Reactivate' : 'Deactivate'}</motion.button>
+                            })}>
+                            {item.disabledAt ? <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              : <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />}
+                          </motion.button>
+                          {actor.isAccessAdmin && !item.isAccessAdmin && <motion.button type="button" whileTap={{ scale: 0.96 }}
+                            className={DELETE_ICON_BUTTON} disabled={busy} title="Delete Clinician"
+                            aria-label={`Delete clinician ${item.fullName}`} onClick={() => {
+                              setMessage('');
+                              setDeletion(item);
+                            }}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></motion.button>}
                         </>}
                         {item.management === 'none' && <span className="text-ink-muted">View only</span>}
                       </div>
@@ -183,11 +200,11 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
         {!loading && !visible.length && <p className="py-12 px-6 text-center text-sm font-medium text-ink">No clinicians match these filters.</p>}
       </section>
 
-      <SpringModal open={Boolean(edit || password || removal)} onClose={close} labelledBy="clinician-editor-title" maxWidthClass="max-w-2xl">
+      <SpringModal open={Boolean(edit || password || removal || deletion)} onClose={close} labelledBy="clinician-editor-title" maxWidthClass="max-w-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-hairline">
           <h2 id="clinician-editor-title" className="font-display text-base font-semibold">{modalTitle}</h2>
           <motion.button type="button" whileTap={{ scale: 0.96 }} className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
-            aria-label="Close clinician editor" disabled={busy} onClick={close}><X className="h-5 w-5" aria-hidden="true" /></motion.button>
+            aria-label="Close clinician dialog" disabled={busy} onClick={close}><X className="h-5 w-5" aria-hidden="true" /></motion.button>
         </div>
         {edit && <form className="p-6 space-y-4" onSubmit={save}>
           {message && <p role="alert" className={ERROR_CLASS}>{message}</p>}
@@ -233,6 +250,28 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
           <p className="font-mono text-sm text-ink select-all break-all" aria-label="Temporary password">{password.value}</p>
           <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={close}>Done</motion.button>
         </div>}
+        {deletion && <form className="p-6 space-y-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (busy) return;
+          void run(async () => {
+            await api.deleteClinician(deletion.id);
+            setDirectory((current) => current.filter((item) => item.id !== deletion.id));
+            setDeletion(null);
+            pushToast({ title: 'Clinician deleted' });
+          });
+        }}>
+          {message && <p role="alert" className={ERROR_CLASS}>{message}</p>}
+          <p className="text-sm text-ink">{deletion.fullName} ({deletion.email})</p>
+          <p className="text-xs leading-relaxed text-ink-muted">
+            This permanently removes the account from the directory and ends active sessions. Clinical records and audit history are retained.
+          </p>
+          <div className="flex items-center justify-end gap-2.5">
+            <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={busy} onClick={close}>Cancel</motion.button>
+            <motion.button type="submit" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy}>
+              {busy ? 'Deleting...' : 'Delete Clinician'}
+            </motion.button>
+          </div>
+        </form>}
         {removal && <form className="p-6 space-y-4" onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {

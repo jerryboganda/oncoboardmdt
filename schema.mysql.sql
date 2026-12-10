@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS clinicians (
   institution VARCHAR(160) NOT NULL,
   is_chair TINYINT(1) NOT NULL DEFAULT 0,
   disabled_at VARCHAR(40) NULL,
+  deleted_at VARCHAR(40) NULL,
   created_at VARCHAR(40) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

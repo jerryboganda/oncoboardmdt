@@ -309,6 +309,7 @@ class UnifiedDatabase {
       'ALTER TABLE mdt_meetings ADD COLUMN revision INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE imaging_annotations ADD COLUMN author_id VARCHAR(64) NULL',
       'ALTER TABLE clinicians ADD COLUMN disabled_at VARCHAR(40) NULL',
+      'ALTER TABLE clinicians ADD COLUMN deleted_at VARCHAR(40) NULL',
       'ALTER TABLE dicom_files ADD COLUMN series_uid VARCHAR(128) NULL',
       'ALTER TABLE dicom_files ADD COLUMN series_label VARCHAR(160) NULL',
       'ALTER TABLE patient_cases ADD COLUMN archived_at VARCHAR(40) NULL',

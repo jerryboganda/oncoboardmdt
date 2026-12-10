@@ -254,6 +254,8 @@ Row `relative w-full flex items-center justify-between px-3 py-2.5 rounded-md te
 | **Icon** | `p-1.5 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors` + `aria-label` (close `X h-5 w-5`, in palette/toast `h-4`/`h-3.5`) | Close, dismiss |
 | **Destructive icon** | `p-1 rounded text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors` + `Trash2 h-3.5 w-3.5` + `aria-label="Delete …"` | Delete measurement |
 
+Clinician directory row actions use the Icon recipe with `h-3.5 w-3.5` icons, a visible-on-hover `title`, and a target-specific `aria-label`. For account deletion, use the same Icon spacing and `Trash2` with `text-rose-700 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300`. Confirm in `SpringModal` with a labelled Cancel and Primary action.
+
 **Exactly one filled Primary per surface** (view, modal, card). Busy state: change the label ("Thinking...", "Saving...") + `disabled:opacity-50`.
 
 ### 8.6 Form controls
@@ -336,6 +338,8 @@ The project owner has delegated design-system decisions to the agent (`AGENTS.md
 
 ### 13.1 Amendment log
 - 2026-12-11 · §13 · Owner delegated design-system approval to the agent (`AGENTS.md` §1.3); protocol rewritten so changes are decided, logged and shipped rather than requested. · Enables fully automated delivery without owner gating.
+
+- 2026-12-11 · §8.5 · Documented icon-only clinician row actions and the persistent rose delete icon. · Makes account deletion identifiable before hover in both themes.
 
 ## 14. Notes (deliberate; do not "fix")
 1. Tailwind v4 prefers `outline-hidden` over `outline-none` for forced-colours; the codebase (and `index.css`) uses `outline: none` on text fields — stay consistent until a single logged §13 change moves the whole app together.

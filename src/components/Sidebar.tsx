@@ -161,6 +161,8 @@ export function Sidebar({
         </button>
       </div>
 
+      {/* One scroll region for everything between header and footer, so the wheel works anywhere over the menu */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
       {/* Quick Command Palette Trigger */}
       <div className="px-3 pt-3 pb-1">
         <motion.button
@@ -236,7 +238,7 @@ export function Sidebar({
       </nav>
 
       {/* Organ Subspecialty Boards (Unified 5-Color Palette) */}
-      <div className="flex-1 overflow-y-auto">
+      <div>
         {showClinicalBoards && (
           <div className="px-3 py-3.5 border-t border-hairline">
             <p className="px-2.5 pb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -319,6 +321,7 @@ export function Sidebar({
             </div>
           </div>
         )}
+      </div>
       </div>
 
       {/* Active Clinician Account Footer */}

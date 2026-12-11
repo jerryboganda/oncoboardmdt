@@ -50,7 +50,7 @@ export function roleLabels(clinician: Clinician): string[] {
 }
 
 // PDF role guides. The links stay hidden until the files are published under /guides/ (site/guides/).
-export const GUIDES_PUBLISHED = false;
+export const GUIDES_PUBLISHED = true;
 
 const GUIDE_TITLES: Record<string, string> = {
   'getting-started': 'Getting Started',

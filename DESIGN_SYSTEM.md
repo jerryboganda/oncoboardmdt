@@ -354,6 +354,8 @@ The project owner has delegated design-system decisions to the agent (`AGENTS.md
 
 - 2026-12-11 · §8.5 and §8.7 · Documented the compact mobile Top Bar, Case Registry table and Clinicians directory. · Makes page headings, clinical priority and row actions visible without horizontal scrolling.
 
+- 2026-12-11 · §8.5, §8.6 · Sign-in modal gains a "Recover Administrator Access" Text link under Sign-In and a recovery form (email, new password, owner code) built from the §8.6 form controls and the Primary-Blue button. · The enrolled owner had no way back in after losing the password.
+
 ## 14. Notes (deliberate; do not "fix")
 1. Tailwind v4 prefers `outline-hidden` over `outline-none` for forced-colours; the codebase (and `index.css`) uses `outline: none` on text fields — stay consistent until a single logged §13 change moves the whole app together.
 2. Bare `rounded` (4 px) is a v4 backward-compat alias; keep using it for the "chip/segment" radius.

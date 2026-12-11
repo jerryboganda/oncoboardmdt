@@ -143,6 +143,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  recoverOwner: (email: string, password: string, ownerCode: string) =>
+    requestJson<{ token: string; clinician: Clinician }>('/api/auth/password-recovery', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, ownerCode }),
+    }),
+
   logout: () => requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   getSession: () => requestJson<{ clinician: Clinician }>('/api/auth/me'),

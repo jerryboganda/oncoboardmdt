@@ -36,7 +36,8 @@ export function ClinicianAuthModal({
   onSignedOut,
 }: ClinicianAuthModalProps) {
   const { pushToast } = useToast();
-  const [mode, setMode] = useState<'switch' | 'login' | 'register' | 'account'>('switch');
+  const [mode, setMode] = useState<'switch' | 'login' | 'register' | 'account' | 'recover'>('switch');
+  const [ownerCode, setOwnerCode] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -112,6 +113,25 @@ export function ClinicianAuthModal({
     }
   };
 
+  const handleRecover = async (e: FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.recoverOwner(email, password, ownerCode);
+      setAuthToken(res.token);
+      onAuthenticated(res.clinician, res.token);
+      setPassword('');
+      setOwnerCode('');
+      pushToast({ title: 'Administrator password reset', description: `Signed in as ${res.clinician.fullName}.`, variant: 'success' });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Recovery failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -167,7 +187,8 @@ export function ClinicianAuthModal({
     [['account', 'My Account'], ['switch', 'Switch MDT Specialist'], ['login', 'Password Sign-In'], ['register', 'Register Clinician']] as const
   ).filter(([id]) => restricted ? id === 'account' : id === 'account' ? canManageAccount
     : id === 'switch' ? demoMode : id === 'register' ? registrationOpen : true);
-  const view = tabs.some(([id]) => id === mode) ? mode : canManageAccount ? 'account' : 'login';
+  const view = mode === 'recover' && !activeClinician ? 'recover'
+    : tabs.some(([id]) => id === mode) ? mode : canManageAccount ? 'account' : 'login';
 
   return (
     <SpringModal open={open} onClose={onClose} labelledBy="auth-modal-title" maxWidthClass="max-w-xl">
@@ -365,6 +386,45 @@ export function ClinicianAuthModal({
                 className="w-full py-2.5 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold"
               >
                 {loading ? 'Verifying...' : 'Sign In'}
+              </button>
+              {!demoMode && (
+                <button
+                  type="button"
+                  onClick={() => { setMode('recover'); setError(null); }}
+                  className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-sky-400 font-medium transition-colors"
+                >
+                  Recover Administrator Access
+                </button>
+              )}
+            </form>
+          )}
+
+          {view === 'recover' && (
+            <form onSubmit={handleRecover} className="space-y-3">
+              <p className="text-xs text-ink-muted">
+                For the platform owner only. Enter the administrator email, a new password and the owner recovery code held in the hosting settings.
+              </p>
+              <div>
+                <label htmlFor="rec-email" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Administrator Email</label>
+                <input id="rec-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink" />
+              </div>
+              <div>
+                <label htmlFor="rec-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">New Password (min 8 characters)</label>
+                <input id="rec-pass" type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full px-3 py-2 rounded-md text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink" />
+              </div>
+              <div>
+                <label htmlFor="rec-code" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Owner Recovery Code *</label>
+                <input id="rec-code" type="password" required autoComplete="off" value={ownerCode} onChange={(e) => setOwnerCode(e.target.value)} className="w-full px-3 py-2 rounded-md text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-ink" />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-md bg-blue-700 hover:bg-blue-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-50"
+              >
+                {loading ? 'Resetting...' : 'Reset Password'}
+              </button>
+              <button type="button" onClick={() => { setMode('login'); setError(null); }} className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-sky-400 font-medium transition-colors">
+                Back to Sign-In
               </button>
             </form>
           )}

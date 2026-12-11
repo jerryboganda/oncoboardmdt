@@ -533,6 +533,46 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  // Break-glass for the enrolled owner: the hosting-panel ACCESS_OWNER_CODE sets a new password. Whoever can read
+  // that variable already controls the server, so it adds no new trust; it shares the enrolment lockout.
+  app.post('/api/auth/password-recovery', async (req, res) => {
+    try {
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      const password = String(req.body?.password ?? '');
+      const lock = 'owner-enrolment';
+      if (isLocked(lock)) return res.status(429).json({ error: 'Try again in 15 minutes.' });
+      const supplied = Buffer.from(String(req.body?.ownerCode ?? ''));
+      const ownerCode = Buffer.from(ACCESS_OWNER_CODE);
+      if (!ACCESS_OWNER_EMAIL || email !== ACCESS_OWNER_EMAIL || ownerCode.length < 32
+        || supplied.length !== ownerCode.length || !crypto.timingSafeEqual(supplied, ownerCode)) {
+        recordFailure(lock);
+        return deny(res);
+      }
+      if (password.length < 8 || password.length > 200) {
+        return res.status(400).json({ error: 'Password must be 8 to 200 characters.' });
+      }
+      const id = await db.transaction(async () => {
+        const account = await db.queryOne('SELECT * FROM clinicians WHERE email = ?' + db.forUpdate(), [email]);
+        if (!account || JSON.parse(String(account.access_json || '{}')).owner !== true) return null;
+        const ownerId = String(account.id);
+        await db.execute('UPDATE clinicians SET password_hash = ?, must_change_password = 0, disabled_at = NULL WHERE id = ?',
+          [hashPassword(password), ownerId]);
+        await revokeAllSessions(ownerId);
+        await logAudit((await clinicianById(ownerId))!, 'ACCESS_OWNER_RECOVERED', 'clinician', ownerId, 'Reset the access administrator password with the hosting recovery code.');
+        return ownerId;
+      });
+      if (!id) return res.status(409).json({ error: 'The administrator account is not enrolled yet. Register it first.' });
+      clearFailures('login:' + email);
+      clearFailures('login-id:' + id);
+      boardHub.disconnectClinician(id);
+      const clinician = (await clinicianById(id))!;
+      const session = await createSession(clinician);
+      res.json({ token: session.token, clinician });
+    } catch (err) {
+      fail(res, err, 'Recovery failed');
+    }
+  });
+
   app.post('/api/auth/demo-session', async (req, res) => {
     if (!DEMO_MODE) {
       res.status(403).json({ error: 'Demo sessions are disabled on this server. Sign in with your clinician account.' });

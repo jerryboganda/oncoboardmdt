@@ -103,6 +103,22 @@ async function becomePersona(page, base, clinician) {
   await lightTheme(page);
 }
 
+/** Signs in with a password while the client believes demo mode is off, so the account dialog shows its My Account tab like production. */
+async function becomePersonaPassword(page, base, info) {
+  const seeded = /SEED_DEMO_PASSWORD\s*=\s*'([^']+)'/.exec(fs.readFileSync(path.join(WORK, '..', '..', '..', 'server', 'db.ts'), 'utf8'))?.[1];
+  await page.mockJson('*/api/auth/config*', { demoMode: false, registrationOpen: true });
+  await page.navigate(`${base}/app/`);
+  await page.waitFor(() => document.querySelector('#login-email'), { timeout: 240000, label: 'the sign-in form' });
+  await page.type('#login-email', info.email);
+  await page.type('#login-pass', info.password ?? seeded);
+  await page.click('form button[type="submit"]', { text: 'Sign In' });
+  await page.waitFor(accountHas, { timeout: 90000, label: 'the sign-in', args: [info.fullName] });
+  await page.waitApiQuiet();
+  await page.evaluate(() => { document.querySelector('button[aria-label="Close clinician access modal"]')?.click(); });
+  await page.waitFor(() => !document.querySelector('[role="dialog"][aria-modal="true"]'), { label: 'the dialog to close' });
+  await lightTheme(page);
+}
+
 // ---- tours ----
 
 async function runTour(page, tour, steps, persona, index) {
@@ -202,7 +218,7 @@ async function capturePersona(persona, ctx) {
   try {
     await page.addScriptToEvaluateOnNewDocument(seedScript([ROSTOVA, ...Object.values(ctx.cast).map((entry) => entry.id)]));
     page.context = `${persona}: sign-in`;
-    await becomePersona(page, ctx.base, clinician);
+    if (ctx.tour === 'account') await becomePersonaPassword(page, ctx.base, info); else await becomePersona(page, ctx.base, clinician);
     const results = [];
     for (const [index, tour] of wanted.entries()) {
       const steps = ctx.tours.stepsFor(tour, clinician);

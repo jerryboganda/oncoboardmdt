@@ -282,6 +282,7 @@ export const CASE_TOURS: Tour[] = [
         tip: 'The list follows new messages only while you are at the bottom, so scrolling up to read older notes is never interrupted.',
       },
       {
+        roles: ['specialist', 'coordinator'],
         id: 'category',
         title: 'Message category',
         target: 'select[id^="msg-tag-"]',
@@ -289,6 +290,7 @@ export const CASE_TOURS: Tour[] = [
         fallback: 'The composer is hidden because this channel is read-only for you. Archived cases are read-only, and so are accounts without clinical access, such as the master administrator.',
       },
       {
+        roles: ['specialist', 'coordinator'],
         id: 'compose',
         title: 'Write a message',
         target: 'input[id^="msg-input-"]',
@@ -296,6 +298,7 @@ export const CASE_TOURS: Tour[] = [
         fallback: 'The composer is hidden because this channel is read-only for you.',
       },
       {
+        roles: ['specialist', 'coordinator'],
         id: 'send',
         title: 'Send',
         target: { sel: 'button[type="submit"]', text: 'Send' },

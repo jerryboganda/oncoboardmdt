@@ -333,7 +333,9 @@ export const BOARD_TOURS: Tour[] = [
       {
         id: 'agenda',
         title: 'Pick the agenda cases',
-        target: '[data-tour="meeting-agenda-pick"]',
+        target: '[data-tour="meeting-agenda-pick"] input[type="checkbox"]',
+        click: '[data-tour="meeting-agenda-pick"] input[type="checkbox"]',
+        instruction: 'Tick a case. Next ticks the first one for you; nothing is saved.',
         body: 'Tick the cases to discuss. Only cases of the chosen boards, or referred to them, that have no signed consensus are listed. The count shows how many you selected. A session needs at least one case.',
       },
       {

@@ -170,11 +170,17 @@ function OncoBoardShell() {
 
   useEffect(() => {
     if (!activeClinician) return;
+    // Each refresh reloads the whole workspace, and Hostinger's edge rate-limits the Cloudflare proxy address,
+    // so poll every 2 minutes, skip hidden tabs, and never overlap a refresh still in flight.
+    let busy = false;
     const refreshAccess = () => {
-      void api.getSession().then(({ clinician }) => loadWorkspace(clinician)).catch(() => undefined);
+      if (busy) return;
+      busy = true;
+      void api.getSession().then(({ clinician }) => loadWorkspace(clinician)).catch(() => undefined).finally(() => { busy = false; });
     };
+    const poll = () => { if (!document.hidden) refreshAccess(); };
     window.addEventListener('oncoboard-access-changed', refreshAccess);
-    const timer = window.setInterval(refreshAccess, 30000);
+    const timer = window.setInterval(poll, 120000);
     return () => {
       window.removeEventListener('oncoboard-access-changed', refreshAccess);
       window.clearInterval(timer);

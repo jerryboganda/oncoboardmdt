@@ -2347,6 +2347,11 @@ async function bootstrap(): Promise<void> {
   // Marketing site at /, clinical app at /app (API and WebSocket stay at /api and /ws).
   const sitePath = path.resolve(process.cwd(), 'site');
   app.get(/^\/app$/, (req, res) => res.redirect(301, `/app/${req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''}`));
+  // /guides is both the guides page (guides.html) and the folder of PDFs (site/guides/); serve the page here so the folder redirect and the clean-URL redirect below cannot loop.
+  app.get(/^\/guides\/?$/, (req, res) => {
+    if (req.path.endsWith('/')) return res.redirect(301, '/guides');
+    res.sendFile(path.join(sitePath, 'guides.html'));
+  });
   // /security/ is a typo for /security: send it to the real page instead of the 404 fallback.
   app.get(/^\/([a-z0-9-]+)\/$/, (req, res, next) => {
     const page = req.params[0];

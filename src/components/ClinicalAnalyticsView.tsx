@@ -205,7 +205,7 @@ export function ClinicalAnalyticsView({
             Clinical Analytics &amp; Tumour Board Performance
           </h2>
           {throughputSeries.some((point) => point.includesSampleBaseline) && (
-            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+            <p data-tour="analytics-baseline" className="text-[11px] text-amber-700 dark:text-amber-400">
               Months through Nov 2026 include institutional sample baseline figures alongside live records. Later months show live records only.
             </p>
           )}

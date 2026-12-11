@@ -201,7 +201,7 @@ export function MeetingsView({
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
       {/* Left: Scheduled & Live Board Sessions */}
       <div className="lg:col-span-7 space-y-4">
-        <div className="flex items-baseline justify-between">
+        <div data-tour="meetings-header" className="flex items-baseline justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-ink">
               Tumour Board Sessions &amp; Agenda Queue
@@ -231,6 +231,7 @@ export function MeetingsView({
             return (
               <motion.article
                 key={m.id}
+                data-tour="meeting-card"
                 whileHover={{ y: -2 }}
                 transition={{ duration: 0.16 }}
                 className={`relative overflow-hidden rounded-lg bg-panel border border-hairline ${token.hoverBorderClass} transition-colors`}
@@ -241,6 +242,7 @@ export function MeetingsView({
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <span
+                          data-tour="meeting-status"
                           className={
                             m.roomStatus === 'Live'
                               ? 'inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold'
@@ -271,7 +273,7 @@ export function MeetingsView({
                       <h3 className="font-display text-sm sm:text-base font-semibold text-ink">
                         {m.title}
                       </h3>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                      <div data-tour="meeting-chair" className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
                         <span className="inline-flex items-center gap-1">
                           <Users className="h-3.5 w-3.5" aria-hidden="true" />
                           Chair: {m.chairName}
@@ -283,7 +285,7 @@ export function MeetingsView({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div data-tour="meeting-actions" className="flex flex-wrap items-center gap-2 shrink-0">
                       {((m.roomStatus === 'Scheduled' && Boolean(m.chairId) && managesMeeting(clinician, m)) || (m.roomStatus === 'Live' && (managesMeeting(clinician, m) || isActingChair(clinician, m)))) && <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
@@ -335,7 +337,7 @@ export function MeetingsView({
 
                   {/* Queued Cases Preview with Organ Swatches */}
                   {m.agenda.length > 0 && (
-                    <div className="pt-3 border-t border-hairline">
+                    <div data-tour="meeting-agenda" className="pt-3 border-t border-hairline">
                       <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                         Agenda Queue
                       </p>
@@ -436,7 +438,7 @@ export function MeetingsView({
         >
           <div className={`h-0.5 w-full ${getOrganBoardTheme(organBoard).topRuleClass} transition-colors`} aria-hidden="true" />
           <div className="p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 border-b border-hairline pb-3">
+          <div data-tour="meeting-form-header" className="flex items-center justify-between gap-2 border-b border-hairline pb-3">
             <div className="flex items-center gap-2">
               <CalendarPlus className={`h-4 w-4 ${getOrganBoardTheme(organBoard).textClass}`} aria-hidden="true" />
               <h3 className="font-display text-sm font-semibold text-ink">
@@ -541,7 +543,7 @@ export function MeetingsView({
               </select>
             </div>
           </div>
-          <div>
+          <div data-tour="meeting-agenda-pick">
             <p className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Select Cases for Board Agenda ({selectedCaseIds.length} selected)
             </p>

@@ -439,7 +439,7 @@ export function DashboardView({
           </div>
 
           {/* Search & Dropdown Filters */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div data-tour="registry-filters" className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 sm:w-64 min-w-[200px]">
               <Search
                 className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -506,7 +506,7 @@ export function DashboardView({
         {/* High-Density Clinical Case Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
-            <thead>
+            <thead data-tour="registry-columns">
               <tr className="border-b border-hairline bg-slate-50/70 dark:bg-slate-900/50 text-xs font-medium text-slate-500 dark:text-slate-400">
                 <th className="py-3 px-2.5 whitespace-nowrap">Patient / MRN</th>
                 <th className="py-3 px-2.5">Diagnosis &amp; Board</th>
@@ -684,6 +684,7 @@ export function DashboardView({
                             whileTap={{ scale: 0.96 }}
                             onClick={() => onOpenCase(c.id)}
                             title={roleState.actionLabel}
+                            data-tour="registry-row-action"
                             aria-label={`${roleState.actionLabel} ${c.mrn}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-600 hover:text-blue-700 dark:hover:border-sky-400 dark:hover:text-sky-300 transition-colors whitespace-nowrap"
                           >
@@ -705,7 +706,7 @@ export function DashboardView({
       </section>
 
       {/* Upcoming Scheduled Boards Footer Strip (Board-Color Coded) */}
-      <section className="rounded-lg bg-panel border border-hairline p-4 sm:p-5">
+      <section data-tour="registry-sessions" className="rounded-lg bg-panel border border-hairline p-4 sm:p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-display text-sm font-semibold text-ink">
             Upcoming Multidisciplinary Board Sessions

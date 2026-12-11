@@ -13,3 +13,6 @@ data/
 .claude/
 bun.lock
 server.js
+
+# Guide generation scratch (shots, scratch DB, cast, coverage)
+docs/guides/.work/

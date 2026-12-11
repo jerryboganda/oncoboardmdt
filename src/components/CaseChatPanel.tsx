@@ -139,7 +139,7 @@ function CaseChatThread({
   };
 
   return (
-    <div className="rounded-lg bg-panel border border-hairline flex flex-col h-[520px]">
+    <div data-tour="discussion-panel" className="rounded-lg bg-panel border border-hairline flex flex-col h-[520px]">
       {/* Channel Header */}
       <div className="px-4 py-3 border-b border-hairline flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">

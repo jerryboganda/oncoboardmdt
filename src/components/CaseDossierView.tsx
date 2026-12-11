@@ -204,7 +204,7 @@ export function CaseDossierView({
         <div className={`h-0.5 w-full ${boardToken.topRuleClass}`} aria-hidden="true" />
         <div className="p-5 space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-            <div className="space-y-1.5 min-w-0">
+            <div data-tour="dossier-heading" className="space-y-1.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <button
                   type="button"
@@ -234,12 +234,12 @@ export function CaseDossierView({
               <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
                 {patientCase.primaryDiagnosis}
               </h2>
-              <p className="text-xs font-mono tabular-nums text-ink-muted">
+              <p data-tour="dossier-staging" className="text-xs font-mono tabular-nums text-ink-muted">
                 AJCC {patientCase.tnmT} {patientCase.tnmN} {patientCase.tnmM} ({patientCase.stageGroup}) · ECOG {patientCase.ecog} · Urgency: {patientCase.urgency}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div data-tour="dossier-actions" className="flex flex-wrap items-center gap-2.5 shrink-0">
               <span className="text-xs text-ink-muted">{patientCase.archivedAt ? 'Archived' : patientCase.status}</span>
               <motion.button
                 type="button"

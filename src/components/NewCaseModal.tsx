@@ -190,7 +190,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div data-tour="newcase-identity" className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div className="sm:col-span-2">
               <label htmlFor="intake-mrn" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 De-Identified MRN *
@@ -235,7 +235,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div data-tour="newcase-board-row" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label htmlFor="intake-sex" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Sex
@@ -309,7 +309,7 @@ export function NewCaseModal({ open, boards, clinicians, onClose, onCreated }: N
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-7 gap-3 items-end">
+          <div data-tour="newcase-staging" className="grid grid-cols-2 sm:grid-cols-7 gap-3 items-end">
             <div>
               <label htmlFor="intake-t" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 T Stage *

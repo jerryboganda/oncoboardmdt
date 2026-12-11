@@ -786,7 +786,7 @@ export function DicomViewer({
     <div className="space-y-4">
       {/* PACS Diagnostic Toolbar */}
       <div className="p-3 rounded-lg bg-panel border border-hairline flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div data-tour="dicom-toolbar" className="flex flex-wrap items-center gap-1.5">
           {/* Primary PACS Interaction Tools with Gliding Spring Indicator */}
           <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 dark:bg-slate-900">
             {(
@@ -1023,7 +1023,7 @@ export function DicomViewer({
         {/* Left/Center: Diagnostic Black PACS Viewport */}
         <div className={`${compact ? 'xl:col-span-8' : 'lg:col-span-8'} flex flex-col rounded-lg bg-[#05070B] border border-slate-800 overflow-hidden`}>
           {/* Window/Level Preset Bar */}
-          <div className="px-3 py-2 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-2 bg-[#090D16] text-xs">
+          <div data-tour="dicom-presets" className="px-3 py-2 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-2 bg-[#090D16] text-xs">
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-[11px] font-mono text-slate-400 mr-1">W/L Presets:</span>
               {CLINICAL_WINDOW_PRESETS.map((preset) => (
@@ -1048,6 +1048,7 @@ export function DicomViewer({
           {/* Canvas Container (Mouse Wheel Scrubbing) */}
           <div
             ref={wheelAreaRef}
+            data-tour="dicom-viewport"
             className={`relative flex-1 min-h-[380px] ${compact ? 'h-[400px]' : 'h-[470px]'} bg-[#05070B] grid ${
               showPrior ? 'grid-cols-2 divide-x divide-slate-800' : 'grid-cols-1'
             } select-none overflow-hidden`}
@@ -1172,7 +1173,7 @@ export function DicomViewer({
         {/* Right Sidecar: RECIST 1.1 Tracker, Draft Save, Saved Annotations & DICOM Tags */}
         <div className={`${compact ? 'xl:col-span-4' : 'lg:col-span-4'} space-y-4`}>
           {/* RECIST 1.1 Quantitative Summary */}
-          <div className="p-4 rounded-lg bg-panel border border-hairline space-y-3">
+          <div data-tour="dicom-recist" className="p-4 rounded-lg bg-panel border border-hairline space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-xs font-semibold text-ink">
                 RECIST 1.1 Target Response
@@ -1290,7 +1291,7 @@ export function DicomViewer({
           </AnimatePresence>
 
           {/* Saved Annotations List */}
-          <div className="p-4 rounded-lg bg-panel border border-hairline space-y-2.5">
+          <div data-tour="dicom-saved" className="p-4 rounded-lg bg-panel border border-hairline space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-xs font-semibold text-ink">
                 Saved Lesion Measurements ({annotations.length})

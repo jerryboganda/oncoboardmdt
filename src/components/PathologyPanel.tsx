@@ -48,7 +48,7 @@ export function PathologyPanel({ patientCase }: PathologyPanelProps) {
         )}
 
         {/* IHC Staining Matrix */}
-        <div>
+        <div data-tour="pathology-ihc">
           <h4 className="text-xs font-semibold text-ink mb-2">
             Immunohistochemistry (IHC) Staining Matrix
           </h4>
@@ -153,7 +153,7 @@ export function PathologyPanel({ patientCase }: PathologyPanelProps) {
         )}
 
         {/* Matched Clinical Trials */}
-        <div className="pt-2">
+        <div data-tour="pathology-trials" className="pt-2">
           <h4 className="text-xs font-semibold text-ink mb-2">
             Biomarker-Matched Clinical Trials
           </h4>

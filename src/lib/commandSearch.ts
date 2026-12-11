@@ -11,6 +11,7 @@ export type CommandActionPayload =
   | { type: 'filter-board'; board: OrganBoard | 'All' }
   | { type: 'new-case' }
   | { type: 'toggle-theme' }
+  | { type: 'open-tour' }
   | { type: 'open-auth' };
 
 export interface CommandPaletteItem {
@@ -111,6 +112,15 @@ export function buildCommandItems(
       boardColor: 'Multi-Organ',
       keywords: 'theme light dark radiology mode appearance toggle'.toLowerCase(),
       action: { type: 'toggle-theme' },
+    },
+    {
+      id: 'action-tour',
+      category: 'Quick Actions',
+      title: 'Start Guided Tour',
+      subtitle: 'Step-by-step tours of the features your role can use',
+      boardColor: 'Multi-Organ',
+      keywords: 'guided tour onboarding help tutorial walkthrough guide learn how'.toLowerCase(),
+      action: { type: 'open-tour' },
     },
     {
       id: 'action-auth',

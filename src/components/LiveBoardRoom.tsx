@@ -438,7 +438,7 @@ export function LiveBoardRoom({
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5">
       {/* Live Room Status & Presenter Telemetry Bar */}
       <section className="p-4 rounded-lg bg-panel border border-hairline flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
+        <div data-tour="live-status" className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className={`inline-flex items-center gap-1.5 font-semibold ${connected ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
               <span
@@ -783,6 +783,7 @@ export function LiveBoardRoom({
                   </h3>
                 </div>
                 <span
+                  data-tour="live-quorum"
                   className={`font-mono text-xs font-semibold ${
                     quorum.quorumMet
                       ? 'text-emerald-700 dark:text-emerald-400'
@@ -828,7 +829,7 @@ export function LiveBoardRoom({
               </div>
 
               {/* Cast Vote Form */}
-              <form hidden={!canVote} onSubmit={handleCastVote} className="pt-3 border-t border-hairline space-y-2.5">
+              <form data-tour="live-vote-form" hidden={!canVote} onSubmit={handleCastVote} className="pt-3 border-t border-hairline space-y-2.5">
                 <div>
                   <label htmlFor="vote-option" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Select Treatment Pathway Vote

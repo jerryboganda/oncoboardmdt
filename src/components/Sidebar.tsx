@@ -7,6 +7,7 @@ import {
   BarChart3,
   CalendarClock,
   ClipboardList,
+  Compass,
   Database,
   Radio,
   Search,
@@ -30,6 +31,8 @@ interface SidebarProps {
   clinician: Clinician | null;
   onOpenAuthModal: () => void;
   onOpenCommandPalette: () => void;
+  /** Present only when the signed-in clinician has tours to take. */
+  onOpenGuidedTour?: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   hasLiveMeeting: boolean;
@@ -46,6 +49,7 @@ export function Sidebar({
   clinician,
   onOpenAuthModal,
   onOpenCommandPalette,
+  onOpenGuidedTour,
   mobileOpen,
   onCloseMobile,
   hasLiveMeeting,
@@ -164,7 +168,7 @@ export function Sidebar({
       {/* One scroll region for everything between header and footer, so the wheel works anywhere over the menu */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
       {/* Quick Command Palette Trigger */}
-      <div className="px-3 pt-3 pb-1">
+      <div className="px-3 pt-3 pb-1 space-y-1.5">
         <motion.button
           type="button"
           whileTap={{ scale: 0.985 }}
@@ -183,6 +187,21 @@ export function Sidebar({
             ⌘K
           </kbd>
         </motion.button>
+        {onOpenGuidedTour && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.985 }}
+            onClick={() => {
+              onCloseMobile();
+              onOpenGuidedTour();
+            }}
+            aria-label="Open guided tour"
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-md bg-slate-50 dark:bg-slate-900/80 border border-hairline hover:border-slate-300 dark:hover:border-slate-700 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+          >
+            <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Guided Tour</span>
+          </motion.button>
+        )}
       </div>
 
       {/* Primary Workspace Navigation */}
@@ -240,7 +259,7 @@ export function Sidebar({
       {/* Organ Subspecialty Boards (Unified 5-Color Palette) */}
       <div>
         {showClinicalBoards && (
-          <div className="px-3 py-3.5 border-t border-hairline">
+          <div data-tour="organ-boards" className="px-3 py-3.5 border-t border-hairline">
             <p className="px-2.5 pb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
               Organ Tumour Boards
             </p>
@@ -330,6 +349,7 @@ export function Sidebar({
           type="button"
           whileTap={{ scale: 0.985 }}
           aria-haspopup="dialog"
+          data-tour="account"
           onClick={() => {
             onCloseMobile();
             onOpenAuthModal();

@@ -1,10 +1,11 @@
 # OncoBoard MDT — UI/UX Design System (FROZEN)
 
-**Version 1.6 · 2026-12-11 · Authority: the project owner, delegating amendments to the agent (§13).**
+**Version 1.7 · 2026-12-11 · Authority: the project owner, delegating amendments to the agent (§13).**
 This file is the single source of truth for every pixel, word, and motion in the app. It was extracted from the shipped code (not invented). If code and this file disagree, **this file wins for all new work**.
 *v1.1 (owner-approved): global keyboard-focus rules, semantic neutral tokens (`bg-panel`, `text-ink`, …) wired to the `index.css` variables, organ hues reserved to `organPalette.ts`, `text-[13px]` removed.*
 *v1.2 (owner decision): all linting, automated tests and the design-guard script were deleted. Every rule in this file still applies; compliance is by agent diligence plus the owner's live review (see `AGENTS.md` §1).*
 *v1.3 (owner-approved, 2026-11-21): §16 adds the marketing website (`site/`, served at `/`) as a separately scoped surface with its own bolder rules. §1–§15 still govern the clinical app (served at `/app`) unchanged.*
+*v1.7 (agent amendment, 2026-12-11): the Guided Tour (§8.16) is composed from existing recipes (card, buttons, progress track, `SpringModal`, scrim colour without blur) plus one new layer, `z-[55]`; `Compass` and `MousePointerClick` join the icon mapping (§6); "Guided Tour" and "Role Guides" join the canonical names (§9); §16 states how the downloadable PDF guides and the hierarchy chart are styled. No new colour family, font, size, radius, shadow, icon set or dependency. See §13.1.*
 *v1.6 (agent amendment, 2026-12-11): organ boards become administrator-managed data (§3.5) and the Administration screens (Platform Control) are documented as compositions of existing recipes (§3.4 announcement banner, §6 icons, §7 `admin-tab`, §9 names). No new colour family, font, size, radius, shadow, icon set or dependency. See §13.1.*
 *v1.5 (agent amendment, 2026-12-11): `SpringModal` gains focus management and an optional `dismissible` prop; `index.css` / `index.html` apply the documented Dark Radiology default before first paint and honour reduced motion for smooth scroll and skeleton pulse. No new token, colour, size, radius, shadow, icon or dependency. See §13.1.*
 *v1.4 (owner-approved, 2026-12-11): §13 rewritten — design-system amendments are decided, logged and shipped by the agent instead of requested from the owner, so the delivery loop never waits on a human (`AGENTS.md` §1.3). No token, recipe or rule in §1–§12, §14–§16 changed.*
@@ -186,7 +187,7 @@ Nothing above `text-2xl`. The only arbitrary px sizes allowed are `text-[10px]` 
 **Radius (complete list):** `rounded-xs` 2 px swatches/markers · `rounded` 4 px segmented items, chips, icon buttons · `rounded-md` 6 px buttons, inputs, nav items, inner tiles, alerts · `rounded-lg` 8 px cards, sections, modals, toasts, palette, DICOM frame · `rounded-full` **only** connection dots and progress tracks. Nothing larger than `lg`. No pill badges.
 **Borders:** 1 px hairlines. Accent hairline = `h-0.5` top rule (`h-1` on modals). **No `border-l-*` accent bars.**
 **Elevation:** none on cards. `shadow-xs` selected segment pill · `shadow-sm` chart tooltip · `shadow-lg` toast · `shadow-2xl` modals/palette/drawer. No coloured shadows, no `ring-*`.
-**Z-index:** `z-10` content above `SlidingHighlight` · `z-30` TopBar · `z-50` modals/palette/drawer · `z-[60]` toast stack.
+**Z-index:** `z-10` content above `SlidingHighlight` · `z-30` TopBar · `z-50` modals/palette/drawer · `z-[55]` guided-tour layer (above modals and the drawer so a tour can point into them, below toasts) · `z-[60]` toast stack.
 
 ---
 
@@ -195,7 +196,7 @@ Nothing above `text-2xl`. The only arbitrary px sizes allowed are `text-[10px]` 
 - Sizes: `h-3.5 w-3.5` default inside controls/labels · `h-4 w-4` nav, primary buttons, topbar, search · `h-5 w-5` menu/close in modal & drawer · `h-8 w-8 rounded-md` tile for brand/avatar (icon `h-4 w-4`).
 - Colour: inherits text; affordance chevrons `text-slate-400`; Sun `text-amber-400`, Moon `text-slate-600`.
 - Keyboard glyph text (⌘ ↑ ↓ ↵) is allowed in `kbd`/hints. **No emoji anywhere.**
-- Existing mapping to reuse: Case Registry `ClipboardList`, Analytics `BarChart3`, Schedule `CalendarClock`, Live Room `Radio`, Audit `Database`, Search `Search`, Close `X`, Delete `Trash2`, Success `CheckCircle2`, Info `Info`, Warning `AlertTriangle`, Next `ChevronRight`/`ArrowRight`, Export `Download`, AI `Sparkles`, Add `Plus`, Theme `Sun`/`Moon`, Administration `Settings`, Edit `Pencil`, Archive `Archive` / Restore `ArchiveRestore`, Reorder `ArrowUp`/`ArrowDown`, Unlock `LockOpen`, Sign out `LogOut`, Reassign lead `UserCog`, Bulk approve `ListChecks`, Deleted accounts `UserX`, Remove administrator `ShieldMinus`.
+- Existing mapping to reuse: Case Registry `ClipboardList`, Analytics `BarChart3`, Schedule `CalendarClock`, Live Room `Radio`, Audit `Database`, Search `Search`, Close `X`, Delete `Trash2`, Success `CheckCircle2`, Info `Info`, Warning `AlertTriangle`, Next `ChevronRight`/`ArrowRight`, Export `Download`, AI `Sparkles`, Add `Plus`, Theme `Sun`/`Moon`, Administration `Settings`, Edit `Pencil`, Archive `Archive` / Restore `ArchiveRestore`, Reorder `ArrowUp`/`ArrowDown`, Unlock `LockOpen`, Sign out `LogOut`, Reassign lead `UserCog`, Bulk approve `ListChecks`, Deleted accounts `UserX`, Remove administrator `ShieldMinus`, Guided Tour `Compass`, "press this control" instruction `MousePointerClick`.
 
 ---
 
@@ -215,6 +216,7 @@ Root: `<MotionConfig reducedMotion="user">` in `App.tsx` — never remove. **Ani
 | Table rows | enter `{opacity:0,y:4}`→`{1,0}`, 0.16 s, delay `min(idx*0.025, 0.15)` |
 | Chevron/arrow nudge | `group` + `group-hover:translate-x-0.5 transition-transform duration-150` |
 | Theme icon swap | rotate ±45°, scale 0.7→1, opacity, 0.16 s, `AnimatePresence mode="wait"` |
+| Guided-tour layer and step card | layer fades 0.16 s; step card `{opacity:0,y:6}`→`{1,0}`, `VIEW_TRANSITION`, re-keyed per step; the spotlight hole and frame jump to the new target with no animation (geometry is never animated); progress fill `scaleX`, `VIEW_TRANSITION` |
 | Modal | scrim fade 0.16 s; panel `{opacity:0,scale:.96,y:10}`→`{1,1,0}`, `CLINICAL_SPRING`; exit `{0,.97,6}`. Use `SpringModal`. |
 | Command palette | scrim 0.14 s; panel from `y:-8`, `CLINICAL_SPRING` |
 | Toast | in `{0,y:18,scale:.96}`; out `{0,x:24,scale:.96}`; `CLINICAL_SPRING`; progress bar `scaleX 1→0` linear over `durationMs` |
@@ -308,11 +310,21 @@ Always labelled ("AI Decision Support", "AI-Drafted …") and always end with th
 - Progress track: `h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden`.
 - Brand tile: `h-8 w-8 rounded-md bg-blue-700 dark:bg-sky-500/15 text-white dark:text-sky-400` + `Activity` icon.
 
+### 8.16 Guided tour (`GuidedTour`, `TourHub`; content in `src/lib/tours/`)
+A step-by-step walkthrough that highlights real controls on the live screen. It only ever clicks navigation (sidebar rows, tabs, Open Dossier, opening or closing a dialog); it never saves, submits, votes, signs off, goes live, archives or deletes. Tour content is data, shared with the downloadable PDF guides (§16).
+- **Layer:** `fixed inset-0 z-[55] no-print`, `pointer-events-none`, rendered in a portal. Spotlight = four scrim rectangles around the target (`fixed bg-slate-950/60 pointer-events-auto`, the §5 scrim colour **without** blur so the highlighted control stays crisp and adjacent rectangles have no seams). The hole between them has no element, so clicks pass through to the real control. Frame: `fixed rounded-md border-2 border-blue-700 dark:border-sky-400 pointer-events-none`. A step without a target uses one full-screen scrim rectangle and a centred card.
+- **Step card** = §8.1 card on its own surface: `rounded-lg bg-panel border border-hairline p-4 shadow-2xl pointer-events-auto`, width `w-[340px] max-w-[calc(100vw-1.5rem)]`; below `sm` it docks as a sheet (`fixed inset-x-3`, top or bottom, whichever is away from the target). Top row: counter `font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400` ("Step 3 of 9") and an Icon button (`X h-4 w-4`, `aria-label="End guided tour"`). Title `font-display text-sm font-semibold text-ink`; body `mt-1.5 text-xs leading-relaxed text-ink-muted`; instruction line `mt-2.5 flex items-start gap-2 text-xs font-medium text-blue-700 dark:text-sky-400` with `MousePointerClick h-3.5 w-3.5` (the instruction is text, never colour alone). Progress: §8.15 track with a `h-full w-full origin-left bg-blue-700 dark:bg-sky-400` fill animated by `scaleX`. Footer: "Skip Tour" Text link on the left; Back (Secondary at `px-2.5 py-1.5`) and Next (Primary-Blue; "Finish" on the last step) on the right. One filled Primary per surface holds.
+- **Waiting and missing targets:** the card says "Loading this screen..." as text (no spinner) while the control is not yet on screen; after 12 s (5 s for a step that carries its own fallback sentence), or when the control is hidden for this role, the step's fallback sentence replaces the body and Next stays available.
+- **Behaviour and accessibility:** the card is `role="dialog"` `aria-modal="false"` with `aria-labelledby`; focus moves to it on every step and returns to the opener on exit (the card is a programmatically focused `tabIndex={-1}` element with `outline-none`, like the `SpringModal` panel in §8.8; it is never reached by Tab, so the §10 rule against removing button focus is unaffected); Esc (while focus is in the card) ends the tour, Arrow keys step; the §10 global focus rules apply, no per-element focus styles. Motion per §7. Below `lg` a step that points into the navigation opens the drawer first.
+- **Hub and offer (`SpringModal`):** hub = §8.8 modal, `max-w-2xl`; header title "Guided Tour" with `Compass`, subtitle names the role; body groups tours under §3.2 group labels (`text-xs font-medium text-slate-500 dark:text-slate-400`); each tour is an inner tile (`p-3.5 rounded-md border border-hairline`) with title `text-sm font-medium text-ink`, summary `text-xs text-ink-muted`, step count `font-mono text-[11px]`, a "Done" text with `CheckCircle2` in §3.4 success colours, and a Secondary Start/Replay button. Footer links to the role's PDF guides (Secondary buttons with `Download`) and a "Reset progress" Text link. The first-sign-in offer is a `max-w-md` modal with "Not Now" (Secondary) and "Start Tour" (Primary); it appears once per clinician.
+- **Entry points:** a Sidebar row under Quick Jump (§8.4 inset recipe, `Compass`, label "Guided Tour"), the Quick Jump action "Start Guided Tour", and the first-sign-in offer. Finishing a tour fires an `info` toast (§8.10).
+- **Storage:** progress (`offered`, finished tour ids) is kept in `localStorage` under `oncoboard-tour:v1:<clinician id>`; it holds no patient data and never the session token (which stays in memory only).
+
 ---
 
 ## 9. Content & voice
 - **British clinical spelling**: "Tumour", "Oncology". Sentence-case helper text; Title Case for buttons/tabs/headings.
-- **Canonical names:** Case Registry · Clinical Analytics · Board Schedule · Live Board Room · Audit & Database · Patient Dossier · Clinical Workspaces · Organ Tumour Boards · Administration · Platform Control · New Patient Case · Clinical Light · Dark Radiology · Consensus Reached. Boards read "<Organ> Oncology" in nav/filters and "<Organ> Board" in labels.
+- **Canonical names:** Case Registry · Clinical Analytics · Board Schedule · Live Board Room · Audit & Database · Patient Dossier · Clinical Workspaces · Organ Tumour Boards · Administration · Platform Control · New Patient Case · Clinical Light · Dark Radiology · Consensus Reached · Guided Tour · Role Guides. Boards read "<Organ> Oncology" in nav/filters and "<Organ> Board" in labels.
 - Buttons are verb-first ("Open Dossier", "Enter Live Board Room", "Save to Chart", "Export EHR Report"). No exclamation marks, no emoji, no marketing tone.
 - Clinical data formats stay as in the app: `ONC-2026-4102`, `AJCC T2b N2 M0 (Stage IIIA) · ECOG 1`, `EGFR p.Leu858Arg`, `PD-L1 65% TPS`, `24.5 mm · -103 HU`.
 
@@ -354,6 +366,8 @@ The project owner has delegated design-system decisions to the agent (`AGENTS.md
 
 - 2026-12-11 · §8.5 and §8.7 · Documented the compact mobile Top Bar, Case Registry table and Clinicians directory. · Makes page headings, clinical priority and row actions visible without horizontal scrolling.
 
+- 2026-12-11 · §5, §6, §7, §8.16, §9, §16 · Guided Tour: new recipe §8.16 (spotlight from four scrim rectangles without blur, step card, hub and first-sign-in offer, all composed from §8.1/§8.5/§8.8/§8.15), z-index `z-[55]`, icons `Compass` and `MousePointerClick`, motion row, names "Guided Tour" and "Role Guides", `localStorage` progress key `oncoboard-tour:v1:<clinician id>` (first use of browser storage in `src/`; non-sensitive); §16 covers the PDF role guides and the hierarchy chart. · The owner asked for a live step-by-step onboarding tutorial for every feature and every user type, plus per-role PDF guides.
+
 - 2026-12-11 · §8.5, §8.6 · Sign-in modal gains a "Recover Administrator Access" Text link under Sign-In and a recovery form (email, new password, owner code) built from the §8.6 form controls and the Primary-Blue button. · The enrolled owner had no way back in after losing the password.
 
 ## 14. Notes (deliberate; do not "fix")
@@ -384,3 +398,5 @@ The public website at `https://mdt.polytronx.com/` is a different surface from t
 **Still mandatory in `site/`:** both themes via the `site.css` tokens (light-first, `data-theme` toggle stored as `ob-b-theme`); `prefers-reduced-motion` stops all motion; the page is complete and readable without GSAP (reveals use `gsap.fromTo` with explicit end values, never leave content at opacity 0); no horizontal page scroll at 375 px (tables in `.tablewrap`); lucide-style inline icons only, no emoji; accessible names, labels and keyboard access; British clinical spelling, no exclamation marks, no invented customers, testimonials, statistics or certifications; cited sources for any research figure; patients only as MRN + initials; AI output always labelled with a disclaimer; organ hues keep their board meaning (Thoracic sky, Neuro violet, Breast pink, GI amber, Heme emerald).
 
 **Links:** the app is `/app/` ("Sign In"); site pages link with relative paths (`product.html`, `./`).
+
+**Role guides (PDF) and the user-hierarchy chart (v1.7):** the downloadable guides in `site/guides/` and the page `site/guides.html` that lists them are marketing-scope documents and follow this section (Spectrum direction: spectrum gradient cover bands, large step numbers, Bricolage Grotesque / Public Sans / JetBrains Mono, soft radii), generated by `scripts/guides/` from `docs/guides/` and the shared tour data. They keep every "still mandatory" rule above: patients only as MRN + initials on fictional example data, AI output labelled with its disclaimer, British clinical spelling, no exclamation marks, no invented customers or statistics, no emoji. The five organ hues keep their board meaning, so clinical roles are told apart by initials chip and icon, never by an organ hue. Screenshots inside the guides come from the clinical app in Clinical Light on a scratch database and are not themselves a design surface.

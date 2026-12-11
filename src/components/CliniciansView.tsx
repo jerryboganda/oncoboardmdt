@@ -197,7 +197,7 @@ export function CliniciansView({ actor, onChanged }: { actor: Clinician; onChang
               <UserX className="h-3.5 w-3.5" aria-hidden="true" />Deleted Accounts</motion.button>}
             <motion.button type="button" whileTap={{ scale: 0.97 }} className={SECONDARY_BUTTON} disabled={!visible.length} onClick={exportCsv}>
               <Download className="h-3.5 w-3.5" aria-hidden="true" />Export CSV</motion.button>
-            <motion.button type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={() => {
+            <motion.button data-tour="clinicians-create" type="button" whileTap={{ scale: 0.97 }} className={PRIMARY_BUTTON} disabled={busy} onClick={() => {
               setMessage('');
               setEdit({ target: null, form: emptyEditor(board !== 'All' && board !== 'Unassigned' && isActiveBoard(board) ? board : permittedBoards.length === 1 ? permittedBoards[0] : undefined) });
             }}><Plus className="h-4 w-4" aria-hidden="true" />Create Clinician</motion.button>

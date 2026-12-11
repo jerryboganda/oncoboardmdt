@@ -59,7 +59,7 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-6">
       {/* Hostinger Business Plan MySQL & Relational Storage Status */}
-      {showSystem && <section className="rounded-lg bg-panel border border-hairline p-5 space-y-4">
+      {showSystem && <section data-tour="audit-system" className="rounded-lg bg-panel border border-hairline p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-hairline pb-3">
           <div className="flex items-center gap-2.5">
             <Database className="h-4 w-4 text-blue-700 dark:text-sky-400" aria-hidden="true" />
@@ -156,7 +156,7 @@ export function AuditAndInfraView({ showSystem }: { showSystem: boolean }) {
       {showSystem && <AdminAuditPanel />}
 
       {/* Immutable Clinical Audit Trail */}
-      {!showSystem && <section className="rounded-lg bg-panel border border-hairline overflow-hidden">
+      {!showSystem && <section data-tour="audit-clinical" className="rounded-lg bg-panel border border-hairline overflow-hidden">
         <div className="px-5 py-4 border-b border-hairline flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />

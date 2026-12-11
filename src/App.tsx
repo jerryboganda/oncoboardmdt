@@ -9,6 +9,7 @@ import { CliniciansView } from './components/CliniciansView';
 import { ClinicianAuthModal } from './components/ClinicianAuthModal';
 import { CommandPalette } from './components/CommandPalette';
 import { DashboardView } from './components/DashboardView';
+import { GuidedTour } from './components/GuidedTour';
 import { LiveBoardRoom } from './components/LiveBoardRoom';
 import { MeetingsView } from './components/MeetingsView';
 import { PageTransition } from './components/MotionPrimitives';
@@ -16,12 +17,15 @@ import { NewCaseModal } from './components/NewCaseModal';
 import { Sidebar, type ActiveNavSection } from './components/Sidebar';
 import { ToastProvider, useToast } from './components/ToastProvider';
 import { TopBar } from './components/TopBar';
+import { TourHub } from './components/TourHub';
+import { useGuidedTour } from './hooks/useGuidedTour';
 import { useBoardRegistry, usePlatformSettings } from './hooks/usePlatform';
 import { allBoardNames, isActiveBoard, setBoardRegistry } from './lib/boardRegistry';
 import type { CommandActionPayload } from './lib/commandSearch';
 import type { BoardColorKey } from './lib/organPalette';
 import { setPlatformSettings } from './lib/platformSettings';
 import { canAudit, canManageClinicians, isCoordinator, SECONDARY_BUTTON } from './lib/access';
+import { GETTING_STARTED_HREF, GUIDES_PUBLISHED } from './lib/tours';
 import { api, getAuthToken, setAuthToken, setSessionExpiredHandler } from './services/api';
 import type { Clinician, MdtMeeting, OrganBoard, PatientCase } from './types';
 
@@ -56,6 +60,7 @@ function OncoBoardShell() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const guided = useGuidedTour(activeClinician, !loading && !authModalOpen && !bootError);
 
   // Sync Tailwind v4 .dark class on <html>
   useEffect(() => {
@@ -193,6 +198,25 @@ function OncoBoardShell() {
   const adminAllowed = Boolean(activeClinician?.isAccessAdmin && !activeClinician.mustChangePassword);
   const pendingApprovals = adminAllowed ? clinicians.filter((item) => !item.accessApproved && !item.disabledAt && !item.isAccessAdmin).length : 0;
   const overseesBoards = adminAllowed ? allBoardNames() : (activeClinician?.boards ?? []);
+  const tourAllowed = Boolean(activeClinician && !activeClinician.mustChangePassword && (activeClinician.accessApproved || activeClinician.isAccessAdmin));
+
+  // A guided tour may open a dossier for the user: one they lead, else one still open to contributions, else any.
+  const handleTourOpenCase = (kind: 'any' | 'editable' | 'led') => {
+    const open = cases.filter((item) => item.status !== 'Consensus Reached');
+    const pick = (kind === 'led' ? open.find((item) => item.leadClinicianId === activeClinician?.id) : undefined)
+      ?? (kind === 'any' ? undefined : open[0]) ?? cases[0];
+    if (!pick) return false;
+    setOpenCaseId(pick.id);
+    setActiveSection('registry');
+    return true;
+  };
+
+  const handleTourEnd = (completed: boolean) => {
+    if (completed && guided.tour) {
+      pushToast({ title: 'Tour completed', description: `${guided.tour.title} is ticked in your Guided Tour list.`, variant: 'info' });
+    }
+    guided.end(completed);
+  };
 
   const handleToggleTheme = useCallback(() => {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -298,12 +322,15 @@ function OncoBoardShell() {
         case 'toggle-theme':
           handleToggleTheme();
           break;
+        case 'open-tour':
+          guided.openHub();
+          break;
         case 'open-auth':
           setAuthModalOpen(true);
           break;
       }
     },
-    [activeSection, handleToggleTheme, canCreate, auditAllowed, cliniciansAllowed, adminAllowed],
+    [activeSection, handleToggleTheme, canCreate, auditAllowed, cliniciansAllowed, adminAllowed, guided.openHub],
   );
 
   const activeMeeting =
@@ -367,6 +394,7 @@ function OncoBoardShell() {
         clinician={activeClinician}
         onOpenAuthModal={() => setAuthModalOpen(true)}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenGuidedTour={tourAllowed ? guided.openHub : undefined}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         hasLiveMeeting={meetings.some((m) => m.roomStatus === 'Live')}
@@ -425,6 +453,9 @@ function OncoBoardShell() {
             <section aria-label="Account setup" className="mx-4 mt-6 rounded-lg bg-panel border border-hairline p-5 space-y-4">
               <h2 className="font-display text-sm font-semibold text-ink">Change Temporary Password</h2>
               <button type="button" className={SECONDARY_BUTTON} onClick={() => setAuthModalOpen(true)}>Open My Account</button>
+              {GUIDES_PUBLISHED && (
+                <p><a href={GETTING_STARTED_HREF} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-sky-400 font-medium transition-colors">Read the Getting Started guide (PDF)</a></p>
+              )}
             </section>
           ) : activeSection === 'admin' && adminAllowed && activeClinician ? (
             <AdminView
@@ -440,6 +471,9 @@ function OncoBoardShell() {
               <h2 className="font-display text-sm font-semibold text-ink">Clinical access pending</h2>
               <p className="text-xs text-ink-muted">An access administrator must approve your specialty and assign a board.</p>
               <button type="button" className={SECONDARY_BUTTON} onClick={() => setAuthModalOpen(true)}>Open Account</button>
+              {GUIDES_PUBLISHED && (
+                <p><a href={GETTING_STARTED_HREF} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-sky-400 font-medium transition-colors">Read the Getting Started guide (PDF)</a></p>
+              )}
             </section>
           ) : (
             <PageTransition viewKey={pageViewKey}>
@@ -578,6 +612,29 @@ function OncoBoardShell() {
         demoMode={authConfig.demoMode}
         onExecute={handleExecuteCommand}
       />
+
+      {activeClinician && tourAllowed && (
+        <TourHub
+          mode={guided.mode}
+          clinician={activeClinician}
+          done={guided.done}
+          onStart={guided.start}
+          onClose={guided.closeHub}
+          onAnswerOffer={guided.answerOffer}
+          onReset={guided.reset}
+        />
+      )}
+      {activeClinician && tourAllowed && guided.mode === 'running' && guided.tour && (
+        <GuidedTour
+          key={guided.tour.id}
+          tour={guided.tour}
+          clinician={activeClinician}
+          onNavigate={handleSelectSection}
+          onOpenCase={handleTourOpenCase}
+          onMobileMenu={setMobileMenuOpen}
+          onEnd={handleTourEnd}
+        />
+      )}
     </div>
   );
 }

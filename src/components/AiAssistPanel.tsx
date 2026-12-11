@@ -70,7 +70,7 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
   return (
     <div className="space-y-5">
       {/* Action Header */}
-      <div className="p-5 rounded-lg bg-panel border border-hairline flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div data-tour="ai-header" className="p-5 rounded-lg bg-panel border border-hairline flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h3 className="font-display text-sm font-semibold text-ink">
             AI Clinical Decision Support & Guideline Synthesis
@@ -243,7 +243,7 @@ export function AiAssistPanel({ patientCase, onApplyMinutes }: AiAssistPanelProp
         <h4 className="font-display text-xs font-semibold text-ink">
           Case-Scoped Oncology Q&amp;A Copilot ({patientCase.mrn})
         </h4>
-        <div className="flex flex-wrap gap-2">
+        <div data-tour="ai-presets" className="flex flex-wrap gap-2">
           {[
             'Evaluate neoadjuvant vs. upfront surgical resection risk-benefit',
             'Summarise biomarker-driven targeted therapy sequencing',

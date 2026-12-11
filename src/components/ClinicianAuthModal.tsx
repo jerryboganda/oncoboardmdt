@@ -299,7 +299,7 @@ export function ClinicianAuthModal({
                   {activeClinician.specialty} · {activeClinician.title}
                 </p>
               </div>
-              <form onSubmit={handleChangePassword} className="space-y-3 border-t border-hairline pt-4">
+              <form data-tour="account-password" onSubmit={handleChangePassword} className="space-y-3 border-t border-hairline pt-4">
                 <div>
                   <label htmlFor="acct-current-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Current Password

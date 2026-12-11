@@ -53,6 +53,7 @@ export function CommandPalette({
   const allItems = useMemo(
     () => buildCommandItems(cases, meetings, theme, accountMode).filter(({ action }) => {
       if (action.type === 'new-case') return clinician && !clinician.mustChangePassword && isCoordinator(clinician);
+      if (action.type === 'open-tour') return clinician && !clinician.mustChangePassword && (clinician.accessApproved || clinician.isAccessAdmin);
       if (action.type === 'navigate-section') return clinician && !clinician.mustChangePassword
         && (action.section === 'audit' ? canAudit(clinician)
           : action.section === 'clinicians' ? canManageClinicians(clinician)

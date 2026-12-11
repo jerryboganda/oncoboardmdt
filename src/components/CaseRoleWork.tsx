@@ -112,7 +112,7 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
         fields: Object.fromEntries(SPECIALTY_FIELDS[clinician.specialty].map((item) => [item.key, read(data, `field-${item.key}`)])),
       },
     })}>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div data-tour="work-fields" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {SPECIALTY_FIELDS[clinician.specialty].map((item) => item.options
           ? <SelectField key={item.key} name={`field-${item.key}`} label={item.label} value={own?.fields?.[item.key] ?? ''} options={item.options} />
           : <Field key={item.key} name={`field-${item.key}`} label={item.label} value={own?.fields?.[item.key] ?? ''} />)}
@@ -143,7 +143,7 @@ export function CaseRoleWork({ patientCase: c, clinician, clinicians, onSaved }:
       <WorkForm key={`lead-${c.sectionRevisions.lead}`} title="Case Lead Review" submit={(data) => update({
         revision: c.sectionRevisions.lead, tnmT: read(data, 'tnmT'), tnmN: read(data, 'tnmN'), tnmM: read(data, 'tnmM'), clinicalSummary: read(data, 'summary'),
       })}>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div data-tour="lead-stage-fields" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Field name="tnmT" label="Tumour Stage" value={c.tnmT} /><Field name="tnmN" label="Nodal Stage" value={c.tnmN} />
           <Field name="tnmM" label="Metastasis Stage" value={c.tnmM} />
         </div>
@@ -237,7 +237,7 @@ export function PathologyWork({ patientCase: c, onSaved }: Pick<Props, 'patientC
     });
     onSaved(patientCase);
   }}>
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div data-tour="work-pathology-fields" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       {pathologyFields.map(([key, label]) => <Field key={key} name={key} label={label} value={c.pathology[key]} />)}
       <Field name="assay" label="Assay Name" value={c.genomics.assayName} />
       <Field name="tmb" label="Tumour Mutational Burden" value={c.genomics.tmbMutPerMb} />

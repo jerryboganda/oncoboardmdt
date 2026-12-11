@@ -94,3 +94,9 @@ The master administrator’s existing Chrome tab was kept signed in. It was stil
 - At the last successful post-deploy HTTP check, both public and origin `/app/` and `/api/health` returned 200. Some Chromium checks independently returned `ERR_QUIC_PROTOCOL_ERROR`. A successful HTTP probe does not establish browser availability or a permanent 429 fix. If the symptom returns, compare the public URL, direct origin, and local proxy and record the UTC time, status, `CF-Ray`, and `x-hcdn-request-id`.
 - To close the production no-refresh check, open the same fictional meeting discussion in both browsers with authorized Thoracic access. Send a unique message through localhost, verify it appears in the already-open production tab without navigation or refresh, and check it again through a fresh production read. Archive the test meeting and case and deactivate temporary accounts afterward.
 - The complete authenticated production sweep, including all role-specific workflows, live DICOM mutations, and AI output, remains unverified. The public demo-request form is a preview and does not send requests.
+
+## 11 December 2026 permanent redirect
+
+- Hostinger's CDN kept returning empty 429 to the Cloudflare proxy path for hours while direct Hostinger returned 200. The Worker `oncoboard-proxy` now redirects every `mdt.polytronx.com` request (302, same path and query) to `https://bouncy-midnightblue-goldfish-05.hostingersite.com`. Source: [infra/oncoboard-proxy.js](infra/oncoboard-proxy.js).
+- The Worker lives in Cloudflare, so `git push` and Hostinger redeploys do not change it. Users now work on the `hostingersite.com` address. Rollback to the caching proxy is Worker version `8b819784` in Cloudflare Deployments.
+- Not verified here: Live Board Room WebSocket on the direct address; the marketing site `/` after redirect in a browser.

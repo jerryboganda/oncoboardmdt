@@ -117,6 +117,7 @@ export function GuidedTour({ tour, clinician, onNavigate, onOpenCase, onMobileMe
       return;
     }
     const target = step.target;
+    elRef.current = null; // never reuse the previous step's control, even when it is still on screen
     const started = performance.now();
     let scrolled = false;
     let frame = 0;
